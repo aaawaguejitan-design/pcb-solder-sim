@@ -124,160 +124,196 @@ function stopHiss() {
 
 /* ---------------- 元件定义 ---------------- */
 const PART_DEF = {
-  resistor:   { name: '电阻' },
-  cap:        { name: '电容' },
-  led:        { name: 'LED' },
-  chip:       { name: '芯片' },
-  diode:      { name: '二极管' },
-  transistor: { name: '三极管' },
-  electro:    { name: '电解电容' },
-  buzzer:     { name: '蜂鸣器' },
-  pot:        { name: '电位器' },
-  switch:     { name: '开关' },
-  mic:        { name: '驻极体话筒' },
-  ldr:        { name: '光敏电阻' }
+  resistor:   { name: '电阻',      polar: false },
+  cap:        { name: '电容',      polar: false },
+  led:        { name: 'LED',       polar: true  },
+  chip:       { name: '芯片',      polar: true  },
+  diode:      { name: '二极管',    polar: true  },
+  transistor: { name: '三极管',    polar: true  },
+  electro:    { name: '电解电容',  polar: true  },
+  buzzer:     { name: '蜂鸣器',    polar: true  },
+  pot:        { name: '电位器',    polar: false },
+  switch:     { name: '开关',      polar: false },
+  mic:        { name: '驻极体话筒', polar: true  },
+  ldr:        { name: '光敏电阻',  polar: false }
 };
+
+/* 位号 / 作用文字的上下偏移：芯片本体高，标签要躲到本体外面 */
+function partLabelY(p) {
+  if (p.type === 'chip') {
+    const rows = Math.floor((p.dip || 8) / 2);
+    const gap = rows <= 4 ? 20 : (rows <= 7 ? 16 : 15);
+    const hh = (rows - 1) * gap / 2 + 9;
+    return { up: hh + 13, down: hh + 21 };
+  }
+  return { up: 26, down: 46 };
+}
+
+/* 极性元件的 1 脚（正极/阴极）标记：画在元件 1 脚旁边的小圆点 + “1” */
+function drawPolarMark(part, x, y, rot, color) {
+  if (!part || !part.polar) return;
+  const q = localPads(part)[0];
+  const mx = q[0] - 8;
+  const my = part.type === 'chip' ? q[1] : -8;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot * Math.PI / 180);
+  ctx.fillStyle = 'rgba(4,12,10,.9)';
+  ctx.beginPath(); ctx.arc(mx, my, 8, 0, TAU); ctx.fill();
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(mx, my, 6.2, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#05130e';
+  ctx.font = 'bold 10px ' + FONT;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('1', mx, my + 0.5);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+}
 
 /* ---------------- 关卡数据 ---------------- */
 /* 每一关是一套真实电路：circuit=电路名，desc=功能说明；
    元件 ref=位号，fn=作用，nets=每个焊盘所属网络（同网络在背面用蓝线连通） */
 const LEVELS = [
   { name: '新手入门', circuit: '电阻分压偏置电路', desc: 'R1 上拉、R2 下拉构成分压，在节点 A 得到偏置电压，C1 滤除噪声', time: 75, parts: [
-    { type: 'resistor', x: 400, y: 265, rot: 0,  ref: 'R1', fn: '上拉电阻', nets: ['VCC', 'A'] },
-    { type: 'cap',      x: 640, y: 236, rot: 90, ref: 'C1', fn: '滤波电容', nets: ['A', 'GND'] },
-    { type: 'resistor', x: 880, y: 300, rot: 0,  ref: 'R2', fn: '下拉电阻', nets: ['A', 'GND'] }
+    { type: 'resistor', x: 400, y: 265, rot: 0,  ref: 'R1', fn: '上拉电阻', v: '10kΩ',  nets: ['VCC', 'A'] },
+    { type: 'cap',      x: 640, y: 236, rot: 90, ref: 'C1', fn: '滤波电容', v: '100nF', nets: ['A', 'GND'] },
+    { type: 'resistor', x: 880, y: 300, rot: 0,  ref: 'R2', fn: '下拉电阻', v: '10kΩ',  nets: ['A', 'GND'] }
   ]},
   { name: '初露锋芒', circuit: 'LED 指示驱动电路', desc: 'VCC 经 R1 限流点亮 D1，C1 电源去耦，R2 下拉确定截止电平', time: 90, parts: [
-    { type: 'led',      x: 380, y: 250, rot: 0,  ref: 'D1', fn: '发光指示', nets: ['A', 'GND'] },
-    { type: 'resistor', x: 600, y: 230, rot: 0,  ref: 'R1', fn: '限流电阻', nets: ['VCC', 'A'] },
-    { type: 'cap',      x: 840, y: 290, rot: 90, ref: 'C1', fn: '去耦电容', nets: ['VCC', 'GND'] },
-    { type: 'resistor', x: 560, y: 435, rot: 0,  ref: 'R2', fn: '下拉电阻', nets: ['A', 'GND'] }
+    { type: 'led',      x: 380, y: 250, rot: 0,  ref: 'D1', fn: '发光指示', v: '红色 LED 2.0V/20mA', nets: ['A', 'GND'] },
+    { type: 'resistor', x: 600, y: 230, rot: 0,  ref: 'R1', fn: '限流电阻', v: '330Ω',  nets: ['VCC', 'A'] },
+    { type: 'cap',      x: 840, y: 290, rot: 90, ref: 'C1', fn: '去耦电容', v: '100nF', nets: ['VCC', 'GND'] },
+    { type: 'resistor', x: 560, y: 435, rot: 0,  ref: 'R2', fn: '下拉电阻', v: '10kΩ',  nets: ['A', 'GND'] }
   ]},
-  { name: '芯片登场', circuit: '555 无稳态多谐振荡器', desc: 'IC1 与 R1、C1 构成无稳态振荡，电容在 1/3~2/3 VCC 间充放电，OUT 经 R2 驱动 D1 闪烁', time: 105, parts: [
-    { type: 'chip', dip: 8,     x: 400, y: 265, rot: 0,  ref: 'IC1', fn: 'NE555 定时器', nets: ['GND', 'TRIG', 'OUT', 'NC', 'VCC', 'NC', 'NC', 'NC'] },
-    { type: 'resistor', x: 685, y: 224, rot: 0,  ref: 'R1', fn: '充电电阻', nets: ['VCC', 'TRIG'] },
-    { type: 'cap',      x: 910, y: 300, rot: 90, ref: 'C1', fn: '定时电容', nets: ['TRIG', 'GND'] },
-    { type: 'led',      x: 625, y: 435, rot: 0,  ref: 'D1', fn: '发光指示', nets: ['OUT_A', 'GND'] },
-    { type: 'resistor', x: 865, y: 465, rot: 0,  ref: 'R2', fn: '限流电阻', nets: ['OUT', 'OUT_A'] }
+  { name: '芯片登场', circuit: '555 无稳态多谐振荡器', desc: 'R1、R2、C1 决定充放电时间，电容在 1/3~2/3 VCC 间往复，OUT 经 R3 限流让 D1 闪烁', time: 105, parts: [
+    { type: 'chip', dip: 8,     x: 400, y: 265, rot: 0,  ref: 'IC1', fn: 'NE555 定时器', v: 'NE555P（DIP-8）', nets: ['GND', 'TIMING', 'OUT', 'VCC', 'VCC', 'DISCH', 'TIMING', 'NC'] },
+    { type: 'resistor', x: 690, y: 230, rot: 0,  ref: 'R1', fn: '充电电阻', v: '1kΩ',   nets: ['VCC', 'DISCH'] },
+    { type: 'resistor', x: 690, y: 340, rot: 0,  ref: 'R2', fn: '放电电阻', v: '100kΩ', nets: ['DISCH', 'TIMING'] },
+    { type: 'cap',      x: 930, y: 300, rot: 90, ref: 'C1', fn: '定时电容', v: '10µF',  nets: ['TIMING', 'GND'] },
+    { type: 'resistor', x: 930, y: 430, rot: 0,  ref: 'R3', fn: '限流电阻', v: '470Ω',  nets: ['OUT', 'LED_A'] },
+    { type: 'led',      x: 620, y: 455, rot: 0,  ref: 'D1', fn: '发光指示', v: '红色 LED 2.0V/20mA', nets: ['LED_A', 'GND'] }
   ]},
   { name: '密集阵', circuit: '两级放大驱动电路', desc: '信号经 U1 前置放大、U2 功率驱动，再由 R2 限流点亮 D1', time: 120, parts: [
-    { type: 'chip', dip: 8,     x: 375, y: 254, rot: 0,  ref: 'U1', fn: '前置放大', nets: ['VCC', 'IN', 'GND', 'OUT1', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'chip', dip: 8,     x: 620, y: 254, rot: 0,  ref: 'U2', fn: '功率驱动', nets: ['VCC', 'OUT1', 'GND', 'OUT2', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'resistor', x: 865, y: 225, rot: 0,  ref: 'R1', fn: '偏置电阻', nets: ['VCC', 'IN'] },
-    { type: 'cap',      x: 900, y: 400, rot: 90, ref: 'C1', fn: '输入滤波', nets: ['IN', 'GND'] },
-    { type: 'led',      x: 560, y: 445, rot: 0,  ref: 'D1', fn: '状态指示', nets: ['OUT_A', 'GND'] },
-    { type: 'resistor', x: 765, y: 485, rot: 0,  ref: 'R2', fn: '负载电阻', nets: ['OUT2', 'OUT_A'] }
+    { type: 'chip', dip: 8,     x: 375, y: 254, rot: 0,  ref: 'U1', fn: '前置放大', v: 'LM358',  nets: ['VCC', 'IN', 'GND', 'OUT1', 'NC', 'NC', 'NC', 'NC'] },
+    { type: 'chip', dip: 8,     x: 620, y: 254, rot: 0,  ref: 'U2', fn: '功率驱动', v: 'ULN2003', nets: ['VCC', 'OUT1', 'GND', 'OUT2', 'NC', 'NC', 'NC', 'NC'] },
+    { type: 'resistor', x: 865, y: 225, rot: 0,  ref: 'R1', fn: '偏置电阻', v: '10kΩ',  nets: ['VCC', 'IN'] },
+    { type: 'cap',      x: 900, y: 400, rot: 90, ref: 'C1', fn: '输入滤波', v: '100nF', nets: ['IN', 'GND'] },
+    { type: 'led',      x: 560, y: 445, rot: 0,  ref: 'D1', fn: '状态指示', v: '绿色 LED 2.1V/20mA', nets: ['OUT_A', 'GND'] },
+    { type: 'resistor', x: 765, y: 485, rot: 0,  ref: 'R2', fn: '负载电阻', v: '1kΩ',   nets: ['OUT2', 'OUT_A'] }
   ]},
   { name: '基准稳压', circuit: '齐纳稳压基准电路', desc: 'R1 限流使 D1 反向击穿稳压，C1 滤波，在 VREF 上得到稳定基准', time: 130, parts: [
-    { type: 'resistor', x: 420, y: 265, rot: 0,  ref: 'R1', fn: '限流电阻', nets: ['VCC', 'VREF'] },
-    { type: 'diode',    x: 640, y: 240, rot: 0,  ref: 'D1', fn: '稳压二极管', nets: ['VREF', 'GND'] },
-    { type: 'cap',      x: 860, y: 280, rot: 90, ref: 'C1', fn: '滤波电容', nets: ['VREF', 'GND'] },
-    { type: 'resistor', x: 640, y: 440, rot: 0,  ref: 'R2', fn: '负载电阻', nets: ['VREF', 'GND'] }
+    { type: 'resistor', x: 420, y: 265, rot: 0,  ref: 'R1', fn: '限流电阻', v: '1kΩ',  nets: ['VCC', 'VREF'] },
+    { type: 'diode',    x: 640, y: 240, rot: 0,  ref: 'D1', fn: '稳压二极管', v: '1N4733A 5.1V', nets: ['GND', 'VREF'] },
+    { type: 'cap',      x: 860, y: 280, rot: 90, ref: 'C1', fn: '滤波电容', v: '10µF',  nets: ['VREF', 'GND'] },
+    { type: 'resistor', x: 640, y: 440, rot: 0,  ref: 'R2', fn: '负载电阻', v: '10kΩ',  nets: ['VREF', 'GND'] }
   ]},
   { name: '波形整形', circuit: '施密特触发器', desc: 'R1/R2 设定上下阈值，U1 把缓慢信号整形成干脆方波，D1 指示翻转', time: 140, parts: [
-    { type: 'chip', dip: 14,     x: 400, y: 272, rot: 0,  ref: 'U1', fn: '施密特触发', nets: ['VCC', 'IN', 'GND', 'OUT', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'resistor', x: 650, y: 230, rot: 0,  ref: 'R1', fn: '上限电阻', nets: ['VCC', 'IN'] },
-    { type: 'resistor', x: 650, y: 360, rot: 0,  ref: 'R2', fn: '下限电阻', nets: ['IN', 'GND'] },
-    { type: 'cap',      x: 880, y: 280, rot: 90, ref: 'C1', fn: '输入滤波', nets: ['IN', 'GND'] },
-    { type: 'led',      x: 880, y: 460, rot: 0,  ref: 'D1', fn: '翻转指示', nets: ['OUT', 'GND'] }
+    { type: 'chip', dip: 14,     x: 400, y: 272, rot: 0,  ref: 'U1', fn: '施密特触发', v: '74HC14（DIP-14）', nets: ['VCC', 'IN', 'GND', 'OUT', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC'] },
+    { type: 'resistor', x: 650, y: 230, rot: 0,  ref: 'R1', fn: '上限电阻', v: '10kΩ',  nets: ['VCC', 'IN'] },
+    { type: 'resistor', x: 650, y: 360, rot: 0,  ref: 'R2', fn: '下限电阻', v: '10kΩ',  nets: ['IN', 'GND'] },
+    { type: 'cap',      x: 880, y: 280, rot: 90, ref: 'C1', fn: '输入滤波', v: '100nF', nets: ['IN', 'GND'] },
+    { type: 'led',      x: 880, y: 460, rot: 0,  ref: 'D1', fn: '翻转指示', v: '红色 LED 2.0V/20mA', nets: ['OUT', 'GND'] }
   ]},
   { name: '滤波降噪', circuit: '有源低通滤波器', desc: 'R1 输入、C1 反馈构成一阶有源低通，R2 接负载，C2 去耦电源', time: 150, parts: [
-    { type: 'chip', dip: 8,     x: 400, y: 265, rot: 0,  ref: 'U1', fn: '运算放大器', nets: ['VCC', 'IN', 'GND', 'OUT', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'resistor', x: 650, y: 230, rot: 0,  ref: 'R1', fn: '输入电阻', nets: ['VCC', 'IN'] },
-    { type: 'cap',      x: 650, y: 370, rot: 90, ref: 'C1', fn: '反馈电容', nets: ['OUT', 'IN'] },
-    { type: 'resistor', x: 880, y: 300, rot: 0,  ref: 'R2', fn: '负载电阻', nets: ['OUT', 'GND'] },
-    { type: 'cap',      x: 880, y: 460, rot: 90, ref: 'C2', fn: '电源去耦', nets: ['VCC', 'GND'] }
+    { type: 'chip', dip: 8,     x: 400, y: 265, rot: 0,  ref: 'U1', fn: '运算放大器', v: 'TL072', nets: ['VCC', 'IN', 'GND', 'OUT', 'NC', 'NC', 'NC', 'NC'] },
+    { type: 'resistor', x: 650, y: 230, rot: 0,  ref: 'R1', fn: '输入电阻', v: '10kΩ',  nets: ['VCC', 'IN'] },
+    { type: 'cap',      x: 650, y: 370, rot: 90, ref: 'C1', fn: '反馈电容', v: '100nF', nets: ['OUT', 'IN'] },
+    { type: 'resistor', x: 880, y: 300, rot: 0,  ref: 'R2', fn: '负载电阻', v: '10kΩ',  nets: ['OUT', 'GND'] },
+    { type: 'cap',      x: 880, y: 460, rot: 90, ref: 'C2', fn: '电源去耦', v: '100nF', nets: ['VCC', 'GND'] }
   ]},
   { name: '时钟振荡', circuit: '晶振时钟电路', desc: 'U1 与 C1/C2 组成振荡回路，R1 提供反馈，D1 指示时钟跳动', time: 160, parts: [
-    { type: 'chip', dip: 8,     x: 400, y: 265, rot: 0,  ref: 'U1', fn: '振荡器芯片', nets: ['VCC', 'OSC1', 'GND', 'CLK', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'cap',      x: 650, y: 240, rot: 90, ref: 'C1', fn: '负载电容', nets: ['OSC1', 'GND'] },
-    { type: 'cap',      x: 880, y: 280, rot: 90, ref: 'C2', fn: '负载电容', nets: ['OSC1', 'GND'] },
-    { type: 'resistor', x: 650, y: 440, rot: 0,  ref: 'R1', fn: '反馈电阻', nets: ['OSC1', 'CLK'] },
-    { type: 'led',      x: 880, y: 460, rot: 0,  ref: 'D1', fn: '时钟指示', nets: ['CLK', 'GND'] }
+    { type: 'chip', dip: 8,     x: 400, y: 265, rot: 0,  ref: 'U1', fn: '振荡器芯片', v: '74HC04', nets: ['VCC', 'OSC1', 'GND', 'CLK', 'NC', 'NC', 'NC', 'NC'] },
+    { type: 'cap',      x: 650, y: 240, rot: 90, ref: 'C1', fn: '负载电容', v: '22pF',  nets: ['OSC1', 'GND'] },
+    { type: 'cap',      x: 880, y: 280, rot: 90, ref: 'C2', fn: '负载电容', v: '22pF',  nets: ['OSC1', 'GND'] },
+    { type: 'resistor', x: 650, y: 440, rot: 0,  ref: 'R1', fn: '反馈电阻', v: '1MΩ',   nets: ['OSC1', 'CLK'] },
+    { type: 'led',      x: 880, y: 460, rot: 0,  ref: 'D1', fn: '时钟指示', v: '红色 LED 2.0V/20mA', nets: ['CLK', 'GND'] }
   ]},
   { name: '整流供电', circuit: '桥式整流滤波电路', desc: 'D1~D4 组成整流桥把交流变直流，C1 滤波、R1 作为负载', time: 170, parts: [
-    { type: 'diode',    x: 400, y: 240, rot: 0,  ref: 'D1', fn: '整流二极管', nets: ['AC1', 'VCC'] },
-    { type: 'diode',    x: 640, y: 240, rot: 0,  ref: 'D2', fn: '整流二极管', nets: ['AC2', 'VCC'] },
-    { type: 'diode',    x: 400, y: 360, rot: 0,  ref: 'D3', fn: '整流二极管', nets: ['GND', 'AC1'] },
-    { type: 'diode',    x: 640, y: 360, rot: 0,  ref: 'D4', fn: '整流二极管', nets: ['GND', 'AC2'] },
-    { type: 'cap',      x: 880, y: 280, rot: 90, ref: 'C1', fn: '滤波电容', nets: ['VCC', 'GND'] },
-    { type: 'resistor', x: 880, y: 460, rot: 0,  ref: 'R1', fn: '负载电阻', nets: ['VCC', 'GND'] }
+    { type: 'diode',    x: 400, y: 240, rot: 0,  ref: 'D1', fn: '整流二极管', v: '1N4007', nets: ['AC1', 'VCC'] },
+    { type: 'diode',    x: 640, y: 240, rot: 0,  ref: 'D2', fn: '整流二极管', v: '1N4007', nets: ['AC2', 'VCC'] },
+    { type: 'diode',    x: 400, y: 360, rot: 0,  ref: 'D3', fn: '整流二极管', v: '1N4007', nets: ['GND', 'AC1'] },
+    { type: 'diode',    x: 640, y: 360, rot: 0,  ref: 'D4', fn: '整流二极管', v: '1N4007', nets: ['GND', 'AC2'] },
+    { type: 'cap',      x: 880, y: 280, rot: 90, ref: 'C1', fn: '滤波电容', v: '470µF/25V', nets: ['VCC', 'GND'] },
+    { type: 'resistor', x: 880, y: 460, rot: 0,  ref: 'R1', fn: '负载电阻', v: '1kΩ',   nets: ['VCC', 'GND'] }
   ]},
   { name: '灯阵初成', circuit: 'LED 并联指示阵列', desc: 'VCC 经 R1 限流后分成三路，同时点亮 D1~D3，并联支路互不影响', time: 120, parts: [
-    { type: 'resistor',   x: 380, y: 290, rot: 0,  ref: 'R1', fn: '限流电阻', nets: ['VCC', 'LED_A'] },
-    { type: 'led',        x: 640, y: 224, rot: 0,  ref: 'D1', fn: '指示灯 1', nets: ['LED_A', 'GND'] },
-    { type: 'led',        x: 640, y: 320, rot: 0,  ref: 'D2', fn: '指示灯 2', nets: ['LED_A', 'GND'] },
-    { type: 'led',        x: 640, y: 425, rot: 0,  ref: 'D3', fn: '指示灯 3', nets: ['LED_A', 'GND'] }
+    { type: 'resistor',   x: 380, y: 290, rot: 0,  ref: 'R1', fn: '限流电阻', v: '330Ω', nets: ['VCC', 'LED_A'] },
+    { type: 'led',        x: 640, y: 224, rot: 0,  ref: 'D1', fn: '指示灯 1', v: '红色 LED 2.0V/20mA', nets: ['LED_A', 'GND'] },
+    { type: 'led',        x: 640, y: 320, rot: 0,  ref: 'D2', fn: '指示灯 2', v: '绿色 LED 2.1V/20mA', nets: ['LED_A', 'GND'] },
+    { type: 'led',        x: 640, y: 425, rot: 0,  ref: 'D3', fn: '指示灯 3', v: '黄色 LED 2.0V/20mA', nets: ['LED_A', 'GND'] }
   ]},
   { name: '三极管开关', circuit: '三极管开关驱动电路', desc: 'R1 给 Q1 基极偏置，Q1 导通后经 R2 与 D1 形成集电极回路', time: 125, parts: [
-    { type: 'resistor',   x: 370, y: 225, rot: 0,  ref: 'R1', fn: '基极电阻', nets: ['VCC', 'BASE'] },
-    { type: 'transistor', x: 620, y: 265, rot: 0,  ref: 'Q1', fn: 'S8050 开关管', nets: ['BASE', 'COL', 'GND'] },
-    { type: 'resistor',   x: 870, y: 225, rot: 0,  ref: 'R2', fn: '集电极电阻', nets: ['VCC', 'LED_A'] },
-    { type: 'led',        x: 870, y: 430, rot: 0,  ref: 'D1', fn: '负载指示', nets: ['LED_A', 'COL'] }
+    { type: 'resistor',   x: 370, y: 225, rot: 0,  ref: 'R1', fn: '基极电阻', v: '10kΩ', nets: ['VCC', 'BASE'] },
+    { type: 'transistor', x: 620, y: 265, rot: 0,  ref: 'Q1', fn: 'S8050 开关管', v: 'S8050（NPN）', nets: ['BASE', 'COL', 'GND'] },
+    { type: 'resistor',   x: 870, y: 225, rot: 0,  ref: 'R2', fn: '集电极电阻', v: '330Ω', nets: ['VCC', 'LED_A'] },
+    { type: 'led',        x: 870, y: 430, rot: 0,  ref: 'D1', fn: '负载指示', v: '红色 LED 2.0V/20mA', nets: ['LED_A', 'COL'] }
   ]},
   { name: '蜂鸣报警', circuit: '蜂鸣器报警驱动电路', desc: 'R1 提供基极电流，Q1 驱动 BL1 蜂鸣器发声，D1 作电源指示', time: 130, parts: [
-    { type: 'resistor',   x: 370, y: 225, rot: 0,  ref: 'R1', fn: '基极电阻', nets: ['VCC', 'BASE'] },
-    { type: 'transistor', x: 615, y: 265, rot: 0,  ref: 'Q1', fn: '驱动三极管', nets: ['BASE', 'BUZ', 'GND'] },
-    { type: 'buzzer',     x: 880, y: 265, rot: 0,  ref: 'BL1', fn: '蜂鸣器', nets: ['VCC', 'BUZ'] },
-    { type: 'led',        x: 880, y: 440, rot: 0,  ref: 'D1', fn: '电源指示', nets: ['VCC', 'GND'] }
+    { type: 'resistor',   x: 370, y: 225, rot: 0,  ref: 'R1', fn: '基极电阻', v: '10kΩ', nets: ['VCC', 'BASE'] },
+    { type: 'transistor', x: 615, y: 265, rot: 0,  ref: 'Q1', fn: '驱动三极管', v: 'S8050（NPN）', nets: ['BASE', 'BUZ', 'GND'] },
+    { type: 'buzzer',     x: 880, y: 265, rot: 0,  ref: 'BL1', fn: '蜂鸣器', v: '5V 有源蜂鸣器', nets: ['VCC', 'BUZ'] },
+    { type: 'led',        x: 880, y: 440, rot: 0,  ref: 'D1', fn: '电源指示', v: '红色 LED 2.0V/20mA', nets: ['VCC', 'GND'] }
   ]},
   { name: '电位调光', circuit: '电位器调光电路', desc: 'RV1 分压取出可调电压，经 R1 限流点亮 D1，C1 滤除抖动', time: 135, parts: [
-    { type: 'pot',        x: 380, y: 265, rot: 0,  ref: 'RV1', fn: '调光电位器', nets: ['VCC', 'WIPER', 'GND'] },
-    { type: 'resistor',   x: 645, y: 230, rot: 0,  ref: 'R1', fn: '限流电阻', nets: ['WIPER', 'LED_A'] },
-    { type: 'led',        x: 890, y: 265, rot: 0,  ref: 'D1', fn: '调光 LED', nets: ['LED_A', 'GND'] },
-    { type: 'cap',        x: 645, y: 440, rot: 90, ref: 'C1', fn: '滤波电容', nets: ['WIPER', 'GND'] }
+    { type: 'pot',        x: 380, y: 265, rot: 0,  ref: 'RV1', fn: '调光电位器', v: '10kΩ 线性', nets: ['VCC', 'WIPER', 'GND'] },
+    { type: 'resistor',   x: 645, y: 230, rot: 0,  ref: 'R1', fn: '限流电阻', v: '330Ω', nets: ['WIPER', 'LED_A'] },
+    { type: 'led',        x: 890, y: 265, rot: 0,  ref: 'D1', fn: '调光 LED', v: '红色 LED 2.0V/20mA', nets: ['LED_A', 'GND'] },
+    { type: 'cap',        x: 645, y: 440, rot: 90, ref: 'C1', fn: '滤波电容', v: '100nF', nets: ['WIPER', 'GND'] }
   ]},
   { name: '滤波供电', circuit: 'DC 整流滤波电源', desc: 'D1 整流、C1 电解电容滤波，SW1 控制通断，R1 为负载', time: 140, parts: [
-    { type: 'diode',      x: 375, y: 265, rot: 0,  ref: 'D1', fn: '整流二极管', nets: ['VIN', 'VCC'] },
-    { type: 'electro',    x: 620, y: 265, rot: 0,  ref: 'C1', fn: '滤波电解', nets: ['VCC', 'GND'] },
-    { type: 'switch',     x: 875, y: 225, rot: 0,  ref: 'SW1', fn: '电源开关', nets: ['VCC', 'OUT'] },
-    { type: 'resistor',   x: 875, y: 425, rot: 0,  ref: 'R1', fn: '负载电阻', nets: ['OUT', 'GND'] }
+    { type: 'diode',      x: 375, y: 265, rot: 0,  ref: 'D1', fn: '整流二极管', v: '1N4007', nets: ['VIN', 'VCC'] },
+    { type: 'electro',    x: 620, y: 265, rot: 0,  ref: 'C1', fn: '滤波电解', v: '470µF/25V', nets: ['VCC', 'GND'] },
+    { type: 'switch',     x: 875, y: 225, rot: 0,  ref: 'SW1', fn: '电源开关', v: '自锁开关', nets: ['VCC', 'OUT'] },
+    { type: 'resistor',   x: 875, y: 425, rot: 0,  ref: 'R1', fn: '负载电阻', v: '1kΩ', nets: ['OUT', 'GND'] }
   ]},
   { name: '跑马灯', circuit: 'CD4017 循环跑马灯', desc: 'IC1 产生时钟，IC2 十进制计数器循环分配，依次点亮 D1~D3', time: 150, parts: [
-    { type: 'chip', dip: 8,       x: 360, y: 254, rot: 0,  ref: 'IC1', fn: 'NE555 时钟', nets: ['VCC', 'OSC', 'GND', 'CLK', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'chip', dip: 16,       x: 625, y: 277, rot: 0,  ref: 'IC2', fn: 'CD4017 计数', nets: ['VCC', 'CLK', 'GND', 'OUT', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'resistor',   x: 360, y: 445, rot: 0,  ref: 'R1', fn: '定时电阻', nets: ['VCC', 'OSC'] },
-    { type: 'led',        x: 895, y: 224, rot: 0,  ref: 'D1', fn: '跑马灯 1', nets: ['OUT', 'GND'] },
-    { type: 'led',        x: 895, y: 320, rot: 0,  ref: 'D2', fn: '跑马灯 2', nets: ['OUT', 'GND'] },
-    { type: 'led',        x: 895, y: 425, rot: 0,  ref: 'D3', fn: '跑马灯 3', nets: ['OUT', 'GND'] }
+    { type: 'chip', dip: 8,       x: 360, y: 254, rot: 0,  ref: 'IC1', fn: 'NE555 时钟', v: 'NE555P（DIP-8）', nets: ['GND', 'TIMING', 'CLK', 'VCC', 'VCC', 'DISCH', 'TIMING', 'NC'] },
+    { type: 'chip', dip: 16,      x: 625, y: 277, rot: 0,  ref: 'IC2', fn: 'CD4017 计数', v: 'CD4017（DIP-16）', nets: ['NC', 'NC', 'LED_A', 'NC', 'NC', 'NC', 'NC', 'GND', 'NC', 'NC', 'NC', 'NC', 'GND', 'CLK', 'VCC', 'VCC'] },
+    { type: 'resistor',   x: 330, y: 450, rot: 0,  ref: 'R1', fn: '充电电阻', v: '1kΩ',   nets: ['VCC', 'DISCH'] },
+    { type: 'resistor',   x: 500, y: 450, rot: 0,  ref: 'R2', fn: '放电电阻', v: '100kΩ', nets: ['DISCH', 'TIMING'] },
+    { type: 'cap',        x: 700, y: 450, rot: 90, ref: 'C1', fn: '定时电容', v: '10µF',  nets: ['TIMING', 'GND'] },
+    { type: 'led',        x: 895, y: 224, rot: 0,  ref: 'D1', fn: '跑马灯 1', v: '红色 LED 2.0V/20mA', nets: ['LED_A', 'GND'] },
+    { type: 'led',        x: 895, y: 320, rot: 0,  ref: 'D2', fn: '跑马灯 2', v: '绿色 LED 2.1V/20mA', nets: ['LED_A', 'GND'] },
+    { type: 'led',        x: 895, y: 425, rot: 0,  ref: 'D3', fn: '跑马灯 3', v: '黄色 LED 2.0V/20mA', nets: ['LED_A', 'GND'] }
   ]},
-  { name: '声控开关', circuit: '拍手声控开关', desc: 'MK1 话筒拾取拍手声，Q1/Q2 两级放大，Q3/Q4 双稳态记忆状态，D3 指示开关，C1 滤波', time: 210, parts: [
-    { type: 'mic',        x: 355, y: 238, rot: 90, ref: 'MK1', fn: '驻极体话筒', nets: ['MIC', 'GND'] },
-    { type: 'transistor', x: 610, y: 245, rot: 0,  ref: 'Q1',  fn: '一级放大', nets: ['VCC', 'MIC', 'AMP'] },
-    { type: 'transistor', x: 860, y: 235, rot: 0,  ref: 'Q2',  fn: '二级放大', nets: ['VCC', 'AMP', 'TRIG'] },
-    { type: 'electro',    x: 600, y: 435, rot: 0,  ref: 'C1',  fn: '滤波电解', nets: ['TRIG', 'GND'] },
-    { type: 'transistor', x: 880, y: 440, rot: 0,  ref: 'Q3',  fn: '双稳态管', nets: ['TRIG', 'OUT', 'GND'] },
-    { type: 'led',        x: 380, y: 430, rot: 0,  ref: 'D3',  fn: '开关指示', nets: ['OUT', 'GND'] }
+  { name: '声控开关', circuit: '拍手声控开关', desc: 'MK1 话筒拾取拍手声，Q1/Q2 两级放大，Q3 双稳态记忆状态，D3 指示开关，C1 滤波', time: 210, parts: [
+    { type: 'mic',        x: 355, y: 238, rot: 90, ref: 'MK1', fn: '驻极体话筒', v: 'CZN-15E', nets: ['MIC', 'GND'] },
+    { type: 'transistor', x: 610, y: 245, rot: 0,  ref: 'Q1',  fn: '一级放大', v: '9014（NPN）', nets: ['VCC', 'MIC', 'AMP'] },
+    { type: 'transistor', x: 860, y: 235, rot: 0,  ref: 'Q2',  fn: '二级放大', v: '9014（NPN）', nets: ['VCC', 'AMP', 'TRIG'] },
+    { type: 'electro',    x: 600, y: 435, rot: 0,  ref: 'C1',  fn: '滤波电解', v: '10µF/16V', nets: ['TRIG', 'GND'] },
+    { type: 'transistor', x: 880, y: 440, rot: 0,  ref: 'Q3',  fn: '双稳态管', v: '9014（NPN）', nets: ['TRIG', 'OUT', 'GND'] },
+    { type: 'led',        x: 380, y: 430, rot: 0,  ref: 'D3',  fn: '开关指示', v: '红色 LED 2.0V/20mA', nets: ['OUT', 'GND'] }
   ]},
   { name: '光控报警', circuit: '光控防盗报警器', desc: 'RG1 受光阻值下降，RP1 调灵敏度，Q1 导通驱动 BL1 报警，D1 同步指示', time: 190, parts: [
-    { type: 'ldr',        x: 360, y: 240, rot: 0,  ref: 'RG1', fn: '光敏电阻', nets: ['VCC', 'LIGHT'] },
-    { type: 'pot',        x: 620, y: 240, rot: 0,  ref: 'RP1', fn: '灵敏度调节', nets: ['LIGHT', 'WIPER', 'GND'] },
-    { type: 'transistor', x: 880, y: 245, rot: 0,  ref: 'Q1',  fn: '9013 开关管', nets: ['WIPER', 'BUZ', 'GND'] },
-    { type: 'buzzer',     x: 620, y: 440, rot: 0,  ref: 'BL1', fn: '报警蜂鸣器', nets: ['VCC', 'BUZ'] },
-    { type: 'led',        x: 360, y: 440, rot: 0,  ref: 'D1',  fn: '报警指示', nets: ['BUZ', 'GND'] }
+    { type: 'ldr',        x: 360, y: 240, rot: 0,  ref: 'RG1', fn: '光敏电阻', v: 'GL5528', nets: ['VCC', 'LIGHT'] },
+    { type: 'pot',        x: 620, y: 240, rot: 0,  ref: 'RP1', fn: '灵敏度调节', v: '100kΩ 可调', nets: ['LIGHT', 'WIPER', 'GND'] },
+    { type: 'transistor', x: 880, y: 245, rot: 0,  ref: 'Q1',  fn: '9013 开关管', v: '9013（NPN）', nets: ['WIPER', 'BUZ', 'GND'] },
+    { type: 'buzzer',     x: 620, y: 440, rot: 0,  ref: 'BL1', fn: '报警蜂鸣器', v: '5V 有源蜂鸣器', nets: ['VCC', 'BUZ'] },
+    { type: 'led',        x: 360, y: 440, rot: 0,  ref: 'D1',  fn: '报警指示', v: '红色 LED 2.0V/20mA', nets: ['BUZ', 'GND'] }
   ]},
-  { name: '双音门铃', circuit: '555 双音电子门铃', desc: 'IC1 无稳态振荡，R1/C1 决定音调，BL1 发声，D1 作门铃指示', time: 190, parts: [
-    { type: 'chip', dip: 8,       x: 360, y: 254, rot: 0,  ref: 'IC1', fn: 'NE555 定时器', nets: ['VCC', 'OSC', 'GND', 'OUT', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'resistor',   x: 630, y: 230, rot: 0,  ref: 'R1',  fn: '定时电阻', nets: ['VCC', 'OSC'] },
-    { type: 'electro',    x: 630, y: 430, rot: 0,  ref: 'C1',  fn: '定时电容', nets: ['OSC', 'GND'] },
-    { type: 'buzzer',     x: 880, y: 245, rot: 0,  ref: 'BL1', fn: '门铃蜂鸣器', nets: ['OUT', 'GND'] },
-    { type: 'led',        x: 880, y: 440, rot: 0,  ref: 'D1',  fn: '门铃指示', nets: ['OUT', 'GND'] }
+  { name: '双音门铃', circuit: '555 双音电子门铃', desc: 'IC1 无稳态振荡，R1/R2/C1 决定音调，BL1 发声，D1 作门铃指示', time: 190, parts: [
+    { type: 'chip', dip: 8,       x: 360, y: 254, rot: 0,  ref: 'IC1', fn: 'NE555 定时器', v: 'NE555P（DIP-8）', nets: ['GND', 'TIMING', 'OUT', 'VCC', 'VCC', 'DISCH', 'TIMING', 'NC'] },
+    { type: 'resistor',   x: 700, y: 225, rot: 0,  ref: 'R1',  fn: '充电电阻', v: '10kΩ',  nets: ['VCC', 'DISCH'] },
+    { type: 'resistor',   x: 700, y: 335, rot: 0,  ref: 'R2',  fn: '放电电阻', v: '10kΩ',  nets: ['DISCH', 'TIMING'] },
+    { type: 'electro',    x: 700, y: 450, rot: 0,  ref: 'C1',  fn: '定时电容', v: '10µF/16V', nets: ['TIMING', 'GND'] },
+    { type: 'buzzer',     x: 900, y: 245, rot: 0,  ref: 'BL1', fn: '门铃蜂鸣器', v: '5V 有源蜂鸣器', nets: ['OUT', 'GND'] },
+    { type: 'led',        x: 900, y: 440, rot: 0,  ref: 'D1',  fn: '门铃指示', v: '红色 LED 2.0V/20mA', nets: ['OUT', 'GND'] }
   ]},
-  { name: '延时熄灯', circuit: '555 楼道延时灯', desc: 'SW1 触发计时，IC1 单稳态延时，R1/C1 设定点亮时长，D1 作照明负载', time: 185, parts: [
-    { type: 'switch',     x: 355, y: 240, rot: 0,  ref: 'SW1', fn: '触发按钮', nets: ['VCC', 'TRIG'] },
-    { type: 'chip', dip: 8,       x: 620, y: 254, rot: 0,  ref: 'IC1', fn: 'NE555 定时', nets: ['GND', 'TRIG', 'OUT', 'NC', 'VCC', 'NC', 'NC', 'NC'] },
-    { type: 'resistor',   x: 880, y: 225, rot: 0,  ref: 'R1',  fn: '延时电阻', nets: ['VCC', 'TRIG'] },
-    { type: 'electro',    x: 880, y: 430, rot: 0,  ref: 'C1',  fn: '延时电容', nets: ['TRIG', 'GND'] },
-    { type: 'led',        x: 355, y: 435, rot: 0,  ref: 'D1',  fn: '照明指示', nets: ['OUT', 'GND'] }
+  { name: '延时熄灯', circuit: '555 楼道延时灯', desc: 'SW1 给 TRIG 一个低电平触发，IC1 单稳态延时，R1/C1 设定点亮时长，D1 作照明负载', time: 185, parts: [
+    { type: 'switch',     x: 355, y: 240, rot: 0,  ref: 'SW1', fn: '触发按钮', v: '轻触开关', nets: ['VCC', 'TRIG'] },
+    { type: 'chip', dip: 8,       x: 620, y: 254, rot: 0,  ref: 'IC1', fn: 'NE555 定时', v: 'NE555P（DIP-8）', nets: ['GND', 'TRIG', 'OUT', 'VCC', 'VCC', 'TIMING', 'TIMING', 'NC'] },
+    { type: 'resistor',   x: 880, y: 225, rot: 0,  ref: 'R1',  fn: '延时电阻', v: '1MΩ',  nets: ['VCC', 'TIMING'] },
+    { type: 'electro',    x: 880, y: 430, rot: 0,  ref: 'C1',  fn: '延时电容', v: '100µF/16V', nets: ['TIMING', 'GND'] },
+    { type: 'led',        x: 355, y: 435, rot: 0,  ref: 'D1',  fn: '照明指示', v: '白色 LED 3.0V/20mA', nets: ['OUT', 'GND'] }
   ]},
   { name: '终极考验', circuit: 'MCU 最小系统', desc: 'U3 供电并复位 U1，U2 与 U1 通信，R2 限流点亮电源灯 D1', time: 200, parts: [
-    { type: 'chip', dip: 8,     x: 355, y: 254, rot: 0,  ref: 'U1', fn: '主控 MCU', nets: ['VCC', 'RST', 'GND', 'IO', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'chip', dip: 8,     x: 615, y: 254, rot: 0,  ref: 'U2', fn: '存储芯片', nets: ['VCC', 'SDA', 'GND', 'IO', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'chip', dip: 8,     x: 875, y: 255, rot: 0,  ref: 'U3', fn: '电源管理', nets: ['VIN', 'VCC', 'GND', 'RST', 'NC', 'NC', 'NC', 'NC'] },
-    { type: 'resistor', x: 420, y: 425, rot: 0,  ref: 'R1', fn: '上拉电阻', nets: ['VCC', 'SDA'] },
-    { type: 'cap',      x: 645, y: 405, rot: 90, ref: 'C1', fn: '复位电容', nets: ['RST', 'GND'] },
-    { type: 'led',      x: 845, y: 425, rot: 0,  ref: 'D1', fn: '电源指示', nets: ['VCC', 'LED_A'] },
-    { type: 'resistor', x: 540, y: 506, rot: 0,  ref: 'R2', fn: '限流电阻', nets: ['LED_A', 'GND'] }
+    { type: 'chip', dip: 8,     x: 355, y: 254, rot: 0,  ref: 'U1', fn: '主控 MCU', v: 'STM32F103C8T6', nets: ['VCC', 'RST', 'GND', 'IO', 'NC', 'NC', 'NC', 'NC'] },
+    { type: 'chip', dip: 8,     x: 615, y: 254, rot: 0,  ref: 'U2', fn: '存储芯片', v: 'W25Q64', nets: ['VCC', 'SDA', 'GND', 'IO', 'NC', 'NC', 'NC', 'NC'] },
+    { type: 'chip', dip: 8,     x: 875, y: 255, rot: 0,  ref: 'U3', fn: '电源管理', v: 'AMS1117-3.3', nets: ['VIN', 'VCC', 'GND', 'RST', 'NC', 'NC', 'NC', 'NC'] },
+    { type: 'resistor', x: 420, y: 425, rot: 0,  ref: 'R1', fn: '上拉电阻', v: '10kΩ', nets: ['VCC', 'SDA'] },
+    { type: 'cap',      x: 645, y: 405, rot: 90, ref: 'C1', fn: '复位电容', v: '100nF', nets: ['RST', 'GND'] },
+    { type: 'led',      x: 845, y: 425, rot: 0,  ref: 'D1', fn: '电源指示', v: '绿色 LED 2.1V/20mA', nets: ['VCC', 'LED_A'] },
+    { type: 'resistor', x: 540, y: 506, rot: 0,  ref: 'R2', fn: '限流电阻', v: '1kΩ', nets: ['LED_A', 'GND'] }
   ]}
 ];
 
@@ -389,7 +425,11 @@ const G = {
   score: 0,                 // 本关分数
   total: 0,                 // 总分
   combo: 1,
-  timeLeft: 0,
+  elapsed: 0,               // 本关用时（秒，累计向上）
+  timeTarget: 0,            // 目标用时（仅用于评级与奖励，不判负）
+  timeWarned: false,        // 超时只提示一次
+  burns: 0,                 // 本关烧板次数
+  maxBurns: 3,              // 允许烧板次数，超过判失败
   parts: [],
   picked: null,             // {idx}
   active: null,             // {idx, align, soldered}
@@ -404,12 +444,42 @@ const G = {
   buttons: [],
   resultDone: false,
   resultAvg: 0,
+  resultStars: 0,
+  resultTime: 0,
+  polarityOK: true,         // 通电检测：极性是否全部装对
   showcaseT: 0,             // 通电效果展示计时
-  timeWarned: false,        // 时间到只提示一次，不再判失败
   flipAngle: 0,             // 0 = 正面, Math.PI = 背面
   flipTarget: 0,            // 翻转动画目标角度
   story: null               // { chapter, lines, idx, ch, onDone }
 };
+
+/* ---------------- 存档（localStorage）：解锁进度 / 每关最高分 / 星级 ---------------- */
+const SAVE_KEY = 'hanwang_pcb_save_v1';
+const SAVE = { best: {}, unlocked: 0, total: 0 };
+
+function loadSave() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return;
+    const o = JSON.parse(raw);
+    if (o && typeof o === 'object') {
+      SAVE.best = o.best || {};
+      SAVE.unlocked = clamp(o.unlocked | 0, 0, LEVELS.length - 1);
+      SAVE.total = o.total || 0;
+    }
+  } catch (e) {}
+}
+function writeSave() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(SAVE)); } catch (e) {}
+}
+function bestOf(n) { return SAVE.best[n] || { score: 0, stars: 0, time: 0 }; }
+function totalStars() {
+  let s = 0;
+  for (const k in SAVE.best) s += SAVE.best[k].stars || 0;
+  return s;
+}
+function isUnlocked(n) { return n <= SAVE.unlocked; }
+loadSave();
 
 /* ---------------- 元件绘制 ---------------- */
 function drawPartShape(type, x, y, rot, pinCount) {
@@ -567,36 +637,34 @@ function drawPartShape(type, x, y, rot, pinCount) {
   ctx.restore();
 }
 
+/* 焊点在元件本地坐标（未旋转） */
+function localPads(p) {
+  if (p.type === 'resistor') return [[-20, 0], [20, 0]];
+  if (p.type === 'cap') return [[-12, 0], [12, 0]];
+  if (p.type === 'led') return [[-11, 0], [11, 0]];
+  if (p.type === 'diode') return [[-20, 0], [20, 0]];
+  if (p.type === 'electro') return [[-16, 0], [16, 0]];
+  if (p.type === 'buzzer') return [[-16, 0], [16, 0]];
+  if (p.type === 'switch') return [[-14, 0], [14, 0]];
+  if (p.type === 'transistor') return [[-12, 0], [0, 0], [12, 0]];
+  if (p.type === 'pot') return [[-15, 0], [0, 0], [15, 0]];
+  if (p.type === 'mic') return [[-14, 0], [14, 0]];
+  if (p.type === 'ldr') return [[-14, 0], [14, 0]];
+  if (p.type === 'chip') {
+    const rows = Math.floor((p.dip || 8) / 2);
+    const gap = rows <= 4 ? 20 : (rows <= 7 ? 16 : 15);
+    const pts = [];
+    for (let i = 0; i < rows; i++) pts.push([-22, (i - (rows - 1) / 2) * gap]);
+    for (let i = 0; i < rows; i++) pts.push([22, (i - (rows - 1) / 2) * gap]);
+    return pts;
+  }
+  return [[-13, -13], [13, -13], [-13, 13], [13, 13]];
+}
+
 /* 焊点世界坐标 */
 function padPositions(p) {
   const r = p.rot * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
-  let pts;
-  if (p.type === 'resistor') pts = [[-20, 0], [20, 0]];
-  else if (p.type === 'cap') pts = [[-12, 0], [12, 0]];
-  else if (p.type === 'led') pts = [[-11, 0], [11, 0]];
-  else if (p.type === 'diode') pts = [[-20, 0], [20, 0]];
-  else if (p.type === 'electro') pts = [[-16, 0], [16, 0]];
-  else if (p.type === 'buzzer') pts = [[-16, 0], [16, 0]];
-  else if (p.type === 'switch') pts = [[-14, 0], [14, 0]];
-  else if (p.type === 'transistor') pts = [[-12, 0], [0, 0], [12, 0]];
-  else if (p.type === 'pot') pts = [[-15, 0], [0, 0], [15, 0]];
-  else if (p.type === 'mic') pts = [[-14, 0], [14, 0]];
-  else if (p.type === 'ldr') pts = [[-14, 0], [14, 0]];
-  else if (p.type === 'chip') {
-    const rows = Math.floor((p.dip || 8) / 2);
-    const gap = rows <= 4 ? 20 : (rows <= 7 ? 16 : 15);
-    pts = [];
-    for (let i = 0; i < rows; i++) {
-      const yy = (i - (rows - 1) / 2) * gap;
-      pts.push([-22, yy]);
-    }
-    for (let i = 0; i < rows; i++) {
-      const yy = (i - (rows - 1) / 2) * gap;
-      pts.push([22, yy]);
-    }
-  }
-  else pts = [[-13, -13], [13, -13], [-13, 13], [13, 13]];
-  return pts.map(([x, y]) => ({ x: p.tx + x * c - y * s, y: p.ty + x * s + y * c }));
+  return localPads(p).map(([x, y]) => ({ x: p.tx + x * c - y * s, y: p.ty + x * s + y * c }));
 }
 
 /* 烙铁尖是否落在某个元件的引脚铜圈上 */
@@ -739,18 +807,24 @@ function startLevel(n) {
   G.level = n;
   const L = LEVELS[n];
   G.parts = L.parts.map(p => {
+    const polar = !!(PART_DEF[p.type] && PART_DEF[p.type].polar);
+    // rot = 焊盘footprint（标准答案）；prot = 玩家手上的实际方向，极性件随机装反
+    const prot = polar && Math.random() < 0.5 ? ((p.rot || 0) + 180) % 360 : (p.rot || 0);
     const part = {
-      type: p.type, tx: p.x, ty: p.y, rot: p.rot || 0, dip: p.dip || 0,
-      ref: p.ref || '', fn: p.fn || '', nets: p.nets || [],
-      placed: false, soldered: false, quality: 0, burned: false, align: 1,
+      type: p.type, tx: p.x, ty: p.y, rot: p.rot || 0, prot: prot, dip: p.dip || 0,
+      ref: p.ref || '', fn: p.fn || '', v: p.v || '', nets: p.nets || [], polar: polar,
+      placed: false, soldered: false, quality: 0, burned: false, align: 1, rotOK: true,
       pins: []
     };
-    const n = padPositions(part).length;
-    part.pins = Array.from({ length: n }, () => ({ soldered: false, quality: 0, burned: false }));
+    const pc = padPositions(part).length;
+    part.pins = Array.from({ length: pc }, () => ({ soldered: false, quality: 0, burned: false }));
     return part;
   });
-  G.timeLeft = L.time;
+  G.elapsed = 0;
+  G.timeTarget = L.time;
   G.timeWarned = false;
+  G.burns = 0;
+  G.polarityOK = true;
   G.score = 0;
   G.combo = 1;
   G.picked = null;
@@ -771,6 +845,7 @@ function startLevel(n) {
 /* 翻转 PCB：0 = 正面，Math.PI = 背面 */
 function toggleFlip() {
   if (G.soldering) return;              // 焊接中不翻面，避免误操作
+  G.msgT = 0;
   G.flipTarget = G.flipTarget === 0 ? Math.PI : 0;
   tone(430, 0.1, 'sine', 0.045, G.flipTarget ? 180 : -180);
 }
@@ -784,6 +859,23 @@ function padInSafeZone(part) {
     if (q.y < vcc + m || q.y > gnd - m) return false;
   }
   return true;
+}
+
+/* 手上元件旋转 180°（极性件：1 脚位置要跟丝印标记对齐） */
+function rotatePicked() {
+  if (!G.picked) {
+    G.msg = '先拿起一个元件，再按 R 旋转';
+    G.msgT = 1.4;
+    return;
+  }
+  const part = G.parts[G.picked.idx];
+  if (!part.polar) {
+    G.msg = (part.ref || '这个元件') + ' 是无极性元件，正反装都能用';
+    G.msgT = 1.6;
+    return;
+  }
+  part.prot = ((part.prot || 0) + 180) % 360;
+  tone(480, 0.05, 'square', 0.04, 120);
 }
 
 function tryPlace(p) {
@@ -801,11 +893,18 @@ function tryPlace(p) {
     const align = clamp(1 - d / 38, 0.35, 1);
     part.placed = true;
     part.align = align;
+    part.rotOK = !part.polar || (((part.prot - part.rot) % 360 + 360) % 360 === 0);
     G.picked = null;
-    G.msg = align > 0.92 ? '对得很准！翻到背面逐个焊引脚' : '放好了，翻到背面逐个焊引脚';
-    G.msgT = 2;
+    if (!part.rotOK) {
+      G.msg = '⚠ ' + (part.ref || '元件') + ' 极性标记和丝印没对齐，通电会不工作（R 键可旋转）';
+      G.msgT = 2.6;
+      addFloat(part.tx, part.ty - 34, '极性可疑', '#ff9f6b', 16);
+    } else {
+      G.msg = align > 0.92 ? '对得很准！翻到背面逐个焊引脚' : '放好了，翻到背面逐个焊引脚';
+      G.msgT = 2;
+      addFloat(part.tx, part.ty - 34, align > 0.92 ? '精准对位' : '已放置', align > 0.92 ? '#7CFFB2' : '#FFD166', 16);
+    }
     tone(320, 0.07, 'square', 0.05);
-    addFloat(part.tx, part.ty - 34, align > 0.92 ? '精准对位' : '已放置', align > 0.92 ? '#7CFFB2' : '#FFD166', 16);
   } else {
     G.msg = '没对准虚线位置，再靠近一点';
     G.msgT = 1.3;
@@ -849,6 +948,13 @@ function finishSolder() {
   const gained = Math.round(pq * 10 * G.combo);
   G.score += gained;
 
+  // 烧板代价：扣分 + 计次，超过上限直接判废板
+  if (pin.burned) {
+    G.burns++;
+    G.score = Math.max(0, G.score - 150);
+    addFloat(pad.x, pad.y - 106, '烧板 -150 · 剩 ' + Math.max(0, G.maxBurns - G.burns) + ' 次', '#ff6b6b', 14);
+  }
+
   spawnSparks(pad.x, pad.y, color, perfect ? 24 : 10);
   if (pin.burned) spawnBurn(pad.x, pad.y);
   addFloat(pad.x, pad.y - 32, label, color, perfect ? 28 : 20);
@@ -870,9 +976,34 @@ function finishSolder() {
     G.msg = '焊好一个引脚，还剩 ' + left + ' 个';
     G.msgT = 1.6;
   }
-  if (G.scene === 'play' && G.parts.every(p => p.pins && p.pins.every(pinValid))) {
-    setTimeout(() => endLevel(true, true), 420);
+
+  // 废板：烧板次数超限，本关判失败
+  if (G.burns > G.maxBurns) {
+    G.msg = '连续烧板 ' + G.burns + ' 次，这块板报废了';
+    G.msgT = 3;
+    setTimeout(() => endLevel(false, false), 420);
+    return;
   }
+
+  if (G.scene === 'play' && G.parts.every(p => p.pins && p.pins.every(pinValid))) {
+    setTimeout(() => {
+      G.polarityOK = G.parts.every(p => p.rotOK !== false);
+      endLevel(true, true);
+    }, 420);
+  }
+}
+
+/* 星级：全部焊点 ≥90 → 三星，≥70 → 两星，≥45 → 一星 */
+function levelStars() {
+  let min = 100;
+  for (const p of G.parts) {
+    if (!p.pins) continue;
+    for (const pin of p.pins) {
+      if (!pinValid(pin)) return 0;
+      if (pin.quality < min) min = pin.quality;
+    }
+  }
+  return min >= 90 ? 3 : min >= 70 ? 2 : 1;
 }
 
 function endLevel(done, toShowcase) {
@@ -883,9 +1014,34 @@ function endLevel(done, toShowcase) {
   const avg = doneParts.length
     ? doneParts.reduce((s, p) => s + p.quality, 0) / doneParts.length
     : 0;
+  const stars = done ? levelStars() : 0;
+
+  // 用时奖励：比目标用时快，按秒折算奖励分（不设超时惩罚）
+  let bonus = 0;
+  if (done && G.timeTarget > 0 && G.elapsed < G.timeTarget) {
+    bonus = Math.round((G.timeTarget - G.elapsed) * 6);
+    G.score += bonus;
+  }
+
   G.resultDone = done;
   G.resultAvg = avg;
+  G.resultStars = stars;
+  G.resultTime = G.elapsed;
+  G.resultBonus = bonus;
   G.total += G.score;
+
+  if (done) {
+    const b = bestOf(G.level);
+    SAVE.best[G.level] = {
+      score: Math.max(b.score || 0, G.score),
+      stars: Math.max(b.stars || 0, stars),
+      time: b.time ? Math.min(b.time, Math.round(G.elapsed)) : Math.round(G.elapsed)
+    };
+    SAVE.unlocked = Math.min(LEVELS.length - 1, Math.max(SAVE.unlocked, G.level + 1));
+    SAVE.total = Math.max(SAVE.total || 0, G.total);
+    writeSave();
+  }
+
   G.scene = toShowcase && done ? 'showcase' : 'result';
   G.showcaseT = 0;
   G.buttons = [];
@@ -1049,6 +1205,16 @@ window.addEventListener('keydown', e => {
     G.soldering = true; G.heat = 0; startHiss();
   }
   if ((e.key === 'f' || e.key === 'F') && G.scene === 'play') toggleFlip();
+  if ((e.key === 'r' || e.key === 'R') && G.scene === 'play') { e.preventDefault(); rotatePicked(); }
+});
+
+// 松开空格 = 松开烙铁：和鼠标松手一样在绿色区间完成焊接（修复「空格必定烧板」）
+window.addEventListener('keyup', e => {
+  if (e.key !== ' ' && e.code !== 'Space') return;
+  if (G.scene === 'play' && G.soldering) {
+    e.preventDefault();
+    finishSolder();
+  }
 });
 
 /* ---------------- 更新 ---------------- */
@@ -1062,13 +1228,12 @@ function update(dt) {
     if (line) s.ch = Math.min(line[1].length, s.ch + dt * 44);
   }
   if (G.scene === 'play') {
-    if (G.timeLeft > 0) {
-      G.timeLeft = Math.max(0, G.timeLeft - dt);
-      if (G.timeLeft === 0 && !G.timeWarned) {
-        G.timeWarned = true;
-        G.msg = '时间到！通关只看电路是否完成，焊完就算过关';
-        G.msgT = 3.5;
-      }
+    // 不计倒计时、只统计用时：超过目标用时只提示一次，不影响能否通关
+    G.elapsed += dt;
+    if (G.timeTarget > 0 && G.elapsed > G.timeTarget && !G.timeWarned) {
+      G.timeWarned = true;
+      G.msg = '已超过目标用时，本关不再计时奖励（仍可通关）';
+      G.msgT = 3;
     }
     if (G.soldering && G.active) {
       // 烙铁必须停留在当前引脚铜圈上才继续加热
@@ -1172,6 +1337,16 @@ function drawPCB() {
 
 /* ---------------- 绘制：PCB 背面（铜箔 / 过孔 / 通孔焊点） ---------------- */
 /* 背面整体镜像，但文字回到板上原始位置且保持正向可读 */
+/* 反镜像的暗底标签块（背面丝印文字垫底用） */
+function backPlate(cx, cy, pw, ph) {
+  const m = ctx.getTransform();
+  ctx.save();
+  ctx.setTransform(-m.a, m.b, m.c, m.d, 2 * m.a * (W / 2) + m.e, m.f);
+  ctx.fillStyle = 'rgba(6,16,13,.86)';
+  roundRect(cx - pw / 2, cy - ph / 2, pw, ph, 5); ctx.fill();
+  ctx.restore();
+}
+
 function drawBackText(text, px, py) {
   const m = ctx.getTransform();
   ctx.save();
@@ -1284,6 +1459,11 @@ function drawPCBBack() {
     else { const ci = sigCI++ % NET_HI.length; netColor[nk] = { hi: NET_HI[ci], lo: NET_LO[ci], core: NET_CORE[ci] }; }
   }
   const allSegs = [];
+  // 各元件在回路里的「电位位置」：接 VCC 的靠电源正极，接 GND 的靠负极，其余居中。
+  // 用它给信号网络定电流方向（VCC 侧 → GND 侧），而不是单纯按 x 排。
+  const potRank = new Map();
+  for (const p of G.parts || []) potRank.set(p, netRankOf(p));
+
   for (const net in netMap) {
     const pads = netMap[net];
     const col = netColor[net];
@@ -1305,12 +1485,18 @@ function drawPCBBack() {
           segs.push([[q.x, q.y], [q.x, by]]);
         }
       }
+      // 电流方向：VCC 主干送电 → 主干流向焊盘（反向）；GND 回电 → 焊盘流向主干
+      if (net === 'VCC') segs.forEach(sg => sg.reverse());
     } else if (pads.length === 1) {
       // 孤立单焊盘（NC 未用脚）：不画悬空短线，避免多余蓝线
     } else {
-      // 信号网络：各焊盘先走出本体，再在不同元件之间连线；
+      // 信号网络：按「电位位置」排序（VCC 侧在前），电流从上游流到下游；
       // 同一元件的两只脚不直接用线相连（电气上靠元件内部连通）。
-      const chain = pads.slice().sort((a, b) => a.q.x - b.q.x);
+      const chain = pads.slice().sort((a, b) => {
+        const ra = potRank.get(a.p), rb = potRank.get(b.p);
+        if (ra !== rb) return ra - rb;
+        return a.q.x - b.q.x;
+      });
       const es = chain.map(sigEscape);
       for (let i = 1; i < chain.length; i++) {
         if (chain[i - 1].p === chain[i].p) continue;
@@ -1380,32 +1566,39 @@ function drawPCBBack() {
     ctx.font = 'bold 13px ' + FONT; ctx.textAlign = 'center';
     drawBackText(label, jx, jy + (plus ? -16 : 26));
   }
-  ctx.fillStyle = 'rgba(226,238,232,.6)';
+  backPlate(jx, y + h / 2, 60, 18);
+  ctx.fillStyle = 'rgba(226,238,232,.75)';
   ctx.font = 'bold 11px ' + FONT; ctx.textAlign = 'center';
-  drawBackText('J1 电源', jx, y + h / 2);
+  drawBackText('J1 电源', jx, y + h / 2 + 4);
 
   // 丝印文字
   ctx.fillStyle = 'rgba(226,238,232,.55)';
   ctx.font = '13px ' + FONT;
   ctx.textAlign = 'left';
-  drawBackText('PCB-X1  REV 2.1  ·  BOTTOM / SOLDER SIDE', x + 62, y + h - 26);
+  drawBackText('PCB-X1  REV 2.1  ·  BOTTOM / SOLDER SIDE', x + 62, y + h - 18);
   drawBackText('超越老黄 · 焊王争霸', x + 62, y + 34);
   const LV = LEVELS[G.level];
   if (LV) {
-    ctx.fillStyle = 'rgba(120,200,255,.92)';
+    // 电路名排到丝印行的空白处，避开 GND 主干
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(120,200,255,.95)';
     ctx.font = 'bold 14px ' + FONT;
-    drawBackText('电路：' + LV.circuit, x + 62, y + h - 52);
+    drawBackText('电路：' + LV.circuit, x + 372, y + h - 18);
   }
   drawBackText('GND ● VCC', x + 250, y + 34);
   ctx.textAlign = 'right';
-  drawBackText('2026', x + w - 62, y + h - 26);
+  drawBackText('2026', x + w - 62, y + h - 18);
 
   // 电流路径可视化：电路接通后，光点沿主干与每条真实走线流动
+  // 回路：J1 的 VCC(+) → 上主干自右向左送电 → 各 VCC 焊盘 → 元件/信号网络
+  //       → 各 GND 焊盘 → 下主干自左向右回电 → J1 的 GND(−)
   if (circuitDone) {
     const tt = performance.now() / 1000;
-    for (const by of buses) {
+    for (let bi = 0; bi < buses.length; bi++) {
+      const by = buses[bi];
       for (let k = 0; k < 6; k++) {
-        const px = x + 30 + ((tt * 150 + k * 128) % (w - 60));
+        const ph = (tt * 150 + k * 128) % (w - 60);
+        const px = bi === 0 ? x + w - 30 - ph : x + 30 + ph;   // VCC 向左 / GND 向右
         const g2 = ctx.createRadialGradient(px, by, 0, px, by, 9);
         g2.addColorStop(0, 'rgba(220,248,255,.9)');
         g2.addColorStop(1, 'rgba(96,178,255,0)');
@@ -1499,17 +1692,20 @@ function drawTargets() {
       ctx.fillStyle = 'rgba(212,160,23,.45)'; ctx.fill();
       ctx.strokeStyle = 'rgba(255,210,120,.6)'; ctx.lineWidth = 1; ctx.stroke();
     }
+    // 丝印上的 1 脚标记：元件装上去时 1 脚要对准这里
+    drawPolarMark(p, p.tx, p.ty, p.rot, isPicked ? 'rgba(124,255,178,.95)' : 'rgba(124,255,178,.55)');
+    const ly = partLabelY(p);
     ctx.textAlign = 'center';
     ctx.font = 'bold 12px ' + FONT;
     ctx.fillStyle = isPicked ? 'rgba(124,255,178,.95)' : 'rgba(190,235,215,.85)';
-    ctx.fillText(p.ref || '', p.tx, p.ty - 34);
+    ctx.fillText(p.ref || '', p.tx, p.ty - ly.up);
     ctx.font = '11px ' + FONT;
     ctx.fillStyle = 'rgba(190,235,215,.62)';
-    ctx.fillText(p.fn || '', p.tx, p.ty + 40);
+    ctx.fillText(p.fn || '', p.tx, p.ty + ly.down);
   }
 }
 
-function drawPlacedParts() {
+function drawPlacedParts(simple) {
   // 正面是元件面：展示所有已放置元件，焊好的显示质量分
   for (const p of G.parts) {
     if (!p.placed) continue;
@@ -1517,18 +1713,21 @@ function drawPlacedParts() {
       ctx.fillStyle = 'rgba(28,18,8,.65)';
       ctx.beginPath(); ctx.ellipse(p.tx, p.ty, 30, 24, 0, 0, TAU); ctx.fill();
     }
-    drawPartShape(p.type, p.tx, p.ty, p.rot, p.dip);
+    drawPartShape(p.type, p.tx, p.ty, p.prot, p.dip);
+    drawPolarMark(p, p.tx, p.ty, p.prot, p.rotOK === false ? '#ff6b6b' : 'rgba(124,255,178,.9)');
+    const ly = partLabelY(p);
     ctx.textAlign = 'center';
     ctx.font = 'bold 12px ' + FONT;
-    ctx.fillStyle = 'rgba(124,255,178,.95)';
-    ctx.fillText(p.ref || '', p.tx, p.ty - 34);
+    ctx.fillStyle = p.rotOK === false ? '#ff9f6b' : 'rgba(124,255,178,.95)';
+    ctx.fillText(p.ref || '', p.tx, p.ty - ly.up);
+    if (simple) continue;              // 通电展示里只留位号，避免小字糊成一片
     ctx.font = '11px ' + FONT;
     ctx.fillStyle = 'rgba(207,227,216,.78)';
-    ctx.fillText(p.fn || '', p.tx, p.ty + 54);
+    ctx.fillText(p.fn || '', p.tx, p.ty + ly.down);
     if (p.soldered) {
       ctx.font = 'bold 12px ' + FONT;
       ctx.fillStyle = p.quality >= 90 ? '#7CFFB2' : p.quality >= 70 ? '#FFD166' : '#ff6b6b';
-      ctx.fillText(Math.round(p.quality), p.tx, p.ty + 38);
+      ctx.fillText(Math.round(p.quality), p.tx, p.ty + ly.down - 15);
     }
   }
 }
@@ -1648,9 +1847,18 @@ function drawPicked() {
     ctx.beginPath(); ctx.arc(p.tx, p.ty, 32, 0, TAU); ctx.fill();
   }
   ctx.globalAlpha = near ? 1 : 0.82;
-  drawPartShape(p.type, G.handX, G.handY, p.rot, p.dip);
+  drawPartShape(p.type, G.handX, G.handY, p.prot, p.dip);
+  drawPolarMark(p, G.handX, G.handY, p.prot, '#FFD166');
   drawHandGrab(G.handX, G.handY);   // 手指压住元件边缘，看着像捏着
   ctx.globalAlpha = 1;
+
+  // 旋转提示：手边一行小字，手机可点右上角「旋转元件」
+  if (p.polar) {
+    ctx.textAlign = 'center';
+    ctx.font = '12px ' + FONT;
+    ctx.fillStyle = 'rgba(255,209,102,.85)';
+    ctx.fillText('R 旋转 · 1 脚对准丝印标记', G.handX, G.handY + 34);
+  }
 }
 
 /* ---------------- 绘制：托盘 / HUD ---------------- */
@@ -1691,13 +1899,19 @@ function drawTray() {
     ctx.restore();
     ctx.fillStyle = '#9fb3c8';
     ctx.font = '13px ' + FONT; ctx.textAlign = 'center';
-    ctx.fillText(PART_DEF[p.type].name, x + slotW / 2, y0 + 74);
+    ctx.fillText(PART_DEF[p.type].name, x + slotW / 2, y0 + 66);
+    if (p.v) {
+      ctx.fillStyle = 'rgba(255,209,102,.72)';
+      ctx.font = '10px ' + FONT;
+      const vs = p.v.length > 12 ? p.v.slice(0, 12) + '…' : p.v;
+      ctx.fillText(vs, x + slotW / 2, y0 + 78);
+    }
   }
 
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(159,179,200,.45)';
   ctx.font = '13px ' + FONT;
-  ctx.fillText(Math.cos(G.flipAngle) < 0 ? '背面焊接区 · F 键翻回正面拿元件' : '零件托盘 · 点击拿起元件', x0 - 28, 665);
+  ctx.fillText(Math.cos(G.flipAngle) < 0 ? '背面焊接区 · F 键翻回正面拿元件' : '零件托盘 · 点击拿起元件 · R 旋转', x0 - 28, 665);
 }
 
 function fmtTime(t) {
@@ -1714,10 +1928,21 @@ function drawHUD() {
   ctx.font = '13px ' + FONT;
   ctx.fillText('电路：' + (LEVELS[G.level].circuit || ''), 40, 70);
 
+  // 烧板次数（代价机制）
+  const leftBurns = Math.max(0, G.maxBurns - G.burns);
+  ctx.fillStyle = leftBurns > 1 ? 'rgba(159,179,200,.75)' : '#ff9f6b';
+  ctx.font = '13px ' + FONT;
+  ctx.fillText('烧板 ' + G.burns + ' / ' + G.maxBurns + '（超限废板）', 40, 90);
+
+  // 用时（向上计时，不判负）
+  const over = G.timeTarget > 0 && G.elapsed > G.timeTarget;
   ctx.textAlign = 'center';
-  ctx.fillStyle = G.timeLeft < 12 ? '#ff6b6b' : '#eaf2f7';
-  ctx.font = 'bold 38px ' + FONT;
-  ctx.fillText(fmtTime(G.timeLeft), W / 2, 56);
+  ctx.fillStyle = over ? '#ff9f6b' : '#eaf2f7';
+  ctx.font = 'bold 34px ' + FONT;
+  ctx.fillText(fmtTime(G.elapsed), W / 2, 52);
+  ctx.fillStyle = 'rgba(159,179,200,.6)';
+  ctx.font = '12px ' + FONT;
+  ctx.fillText('用时 · 目标 ' + fmtTime(G.timeTarget), W / 2, 70);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#FFD166';
@@ -1733,6 +1958,11 @@ function drawHUD() {
   const showBack = Math.cos(G.flipAngle) < 0;
   drawBtn(W - 214, 86, 174, 38, showBack ? '翻回正面放元件' : '翻到背面焊引脚',
     showBack ? '#FFD166' : '#2fd48f', () => toggleFlip());
+
+  // 手上元件可旋转（手机用按钮，键盘按 R）
+  if (G.picked) {
+    drawBtn(W - 214, 132, 174, 38, '旋转元件 (R)', '#6ec6ff', () => rotatePicked());
+  }
 }
 
 function drawHeatBar() {
@@ -1845,47 +2075,61 @@ function drawMenu() {
 
   ctx.textAlign = 'center';
 
-  const tg = ctx.createLinearGradient(0, 120, 0, 210);
+  const tg = ctx.createLinearGradient(0, 100, 0, 190);
   tg.addColorStop(0, '#7CFFB2');
   tg.addColorStop(1, '#2fd48f');
   ctx.fillStyle = tg;
-  ctx.font = 'bold 76px ' + FONT;
-  ctx.fillText('焊 王 争 霸', W / 2, 200);
+  ctx.font = 'bold 72px ' + FONT;
+  ctx.fillText('焊 王 争 霸', W / 2, 172);
 
   ctx.fillStyle = '#9fb3c8';
-  ctx.font = '20px ' + FONT;
-  ctx.fillText('PCB 焊接模拟 · 剧情模式 · 手稳者胜', W / 2, 246);
+  ctx.font = '19px ' + FONT;
+  ctx.fillText('PCB 焊接模拟 · 20 块真实电路 · 手稳者胜', W / 2, 214);
 
   ctx.fillStyle = 'rgba(20,30,40,.75)';
-  roundRect(W / 2 - 330, 292, 660, 178, 18); ctx.fill();
+  roundRect(W / 2 - 360, 250, 720, 232, 18); ctx.fill();
   ctx.strokeStyle = 'rgba(120,180,200,.25)';
   ctx.lineWidth = 1;
-  roundRect(W / 2 - 330, 292, 660, 178, 18); ctx.stroke();
+  roundRect(W / 2 - 360, 250, 720, 232, 18); ctx.stroke();
 
   const lines = [
-    ['①', '每关是一套真实电路，元件标有位号与作用'],
-    ['②', '在正面按位号把元件放到对应虚线位置'],
-    ['③', '翻到背面，同网络焊盘已用蓝线连通'],
-    ['④', '烙铁对准铜圈逐脚焊，绿色区间松手最完美']
+    ['①', '每关是一套真实电路，元件标有位号、参数与作用'],
+    ['②', '在正面按位号把元件放到对应虚线位置，R 键旋转'],
+    ['③', '极性元件让 1 脚对准丝印标记，装反了通电不工作'],
+    ['④', '翻到背面，同网络焊盘已用蓝线连通，逐脚焊'],
+    ['⑤', '绿色区间松手最完美：全部 ≥90 分才拿三星'],
+    ['⑥', '烧板会扣分，超过 3 次这块板就报废']
   ];
   ctx.textAlign = 'left';
   lines.forEach((ln, i) => {
-    const y = 336 + i * 36;
+    const y = 288 + i * 32;
     ctx.fillStyle = '#FFD166';
-    ctx.font = 'bold 18px ' + FONT;
-    ctx.fillText(ln[0], W / 2 - 296, y);
+    ctx.font = 'bold 17px ' + FONT;
+    ctx.fillText(ln[0], W / 2 - 326, y);
     ctx.fillStyle = '#cfe3d8';
-    ctx.font = '18px ' + FONT;
-    ctx.fillText(ln[1], W / 2 - 258, y);
+    ctx.font = '17px ' + FONT;
+    ctx.fillText(ln[1], W / 2 - 290, y);
   });
 
-  drawBtn(W / 2 - 250, 502, 240, 68, '开 始 游 戏', '#16c79a', () => { G.total = 0; startLevel(0); });
-  drawBtn(W / 2 + 10, 502, 240, 68, '选 择 关 卡', '#6ec6ff', () => { G.scene = 'levelselect'; });
+  const bw = 208, gap = 18, by = 508;
+  const bx0 = W / 2 - (bw * 3 + gap * 2) / 2;
+  drawBtn(bx0, by, bw, 66, '开 始 新 档', '#16c79a', () => { G.total = 0; startLevel(0); });
+  const hasSave = SAVE.unlocked > 0 || Object.keys(SAVE.best).length > 0;
+  drawBtn(bx0 + bw + gap, by, bw, 66, '继 续 游 戏', hasSave ? '#6ec6ff' : '#2c3e50',
+    () => { G.total = SAVE.total || 0; startLevel(SAVE.unlocked | 0); });
+  drawBtn(bx0 + (bw + gap) * 2, by, bw, 66, '选 择 关 卡', '#6ec6ff', () => { G.scene = 'levelselect'; });
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(159,179,200,.35)';
+  ctx.fillStyle = 'rgba(159,179,200,.5)';
   ctx.font = '13px ' + FONT;
-  ctx.fillText('ESC 放回元件 · F 翻面（正面放 / 背面焊） · 空格焊引脚 · 焊通一套电路', W / 2, 620);
+  ctx.fillText('键盘：F 翻面 · R 旋转元件 · 空格按住加热、松开焊接 · ESC 放回元件', W / 2, 606);
+  ctx.fillStyle = 'rgba(159,179,200,.38)';
+  ctx.font = '13px ' + FONT;
+  ctx.fillText('手机：点右上角按钮翻面，长按焊盘加热、松手完成焊接，点「旋转元件」转 180°', W / 2, 630);
+  ctx.fillStyle = 'rgba(255,209,102,.45)';
+  ctx.font = '13px ' + FONT;
+  ctx.fillText('存档：已解锁 ' + (SAVE.unlocked + 1) + ' / ' + LEVELS.length + ' 关 · 累计 ' +
+    totalStars() + ' 星 · 历史总分 ' + (SAVE.total || 0), W / 2, 658);
 }
 
 function drawLevelSelect() {
@@ -1896,45 +2140,96 @@ function drawLevelSelect() {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#7CFFB2';
   ctx.font = 'bold 44px ' + FONT;
-  ctx.fillText('选 择 关 卡', W / 2, 78);
+  ctx.fillText('选 择 关 卡', W / 2, 74);
   ctx.fillStyle = '#9fb3c8';
   ctx.font = '15px ' + FONT;
-  ctx.fillText('任选一关直接开始 · 共 ' + LEVELS.length + ' 关', W / 2, 112);
+  ctx.fillText('通关一关解锁下一关 · 已解锁 ' + (SAVE.unlocked + 1) + ' / ' + LEVELS.length +
+    ' · 累计 ' + totalStars() + ' / ' + (LEVELS.length * 3) + ' 星', W / 2, 106);
 
   const cols = 5, cw = 200, ch = 104, gx = 20, gy = 10;
   const totalW = cols * cw + (cols - 1) * gx;
-  const x0 = (W - totalW) / 2, y0 = 138;
+  const x0 = (W - totalW) / 2, y0 = 128;
   LEVELS.forEach((L, i) => {
     const col = i % cols, row = Math.floor(i / cols);
     const x = x0 + col * (cw + gx), y = y0 + row * (ch + gy);
-    const hover = G.mx >= x && G.mx <= x + cw && G.my >= y && G.my <= y + ch;
+    const locked = !isUnlocked(i);
+    const hover = !locked && G.mx >= x && G.mx <= x + cw && G.my >= y && G.my <= y + ch;
+    const b = bestOf(i);
+
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = hover ? 20 : 9; ctx.shadowOffsetY = 5;
-    ctx.fillStyle = hover ? 'rgba(22,199,154,.30)' : 'rgba(16,30,42,.94)';
+    ctx.fillStyle = locked ? 'rgba(12,18,24,.9)' : hover ? 'rgba(22,199,154,.30)' : 'rgba(16,30,42,.94)';
     roundRect(x, y, cw, ch, 14); ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = hover ? '#16c79a' : 'rgba(120,180,200,.28)';
+    ctx.strokeStyle = locked ? 'rgba(90,110,125,.25)' : hover ? '#16c79a' : 'rgba(120,180,200,.28)';
     ctx.lineWidth = hover ? 2 : 1;
     roundRect(x, y, cw, ch, 14); ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#FFD166'; ctx.font = 'bold 13px ' + FONT;
+    ctx.fillStyle = locked ? 'rgba(159,179,200,.45)' : '#FFD166';
+    ctx.font = 'bold 13px ' + FONT;
     ctx.fillText('第 ' + (i + 1) + ' 关', x + cw / 2, y + 22);
-    ctx.fillStyle = hover ? '#7CFFB2' : '#e7f0f5'; ctx.font = 'bold 18px ' + FONT;
-    ctx.fillText(L.name, x + cw / 2, y + 50);
-    ctx.fillStyle = 'rgba(159,179,200,.72)'; ctx.font = '12px ' + FONT;
+    ctx.fillStyle = locked ? 'rgba(159,179,200,.5)' : hover ? '#7CFFB2' : '#e7f0f5';
+    ctx.font = 'bold 18px ' + FONT;
+    ctx.fillText(locked ? '未 解 锁' : L.name, x + cw / 2, y + 50);
+    ctx.fillStyle = 'rgba(159,179,200,.72)';
+    ctx.font = '12px ' + FONT;
     const title = L.circuit.length > 12 ? L.circuit.slice(0, 12) + '…' : L.circuit;
     ctx.fillText(title, x + cw / 2, y + 76);
-    ctx.fillStyle = hover ? 'rgba(124,255,178,.95)' : 'rgba(124,255,178,.45)'; ctx.font = '11px ' + FONT;
-    ctx.fillText('点击进入 ▸', x + cw / 2, y + 96);
 
-    G.buttons.push({ x, y, w: cw, h: ch, cb: () => { G.total = 0; startLevel(i); } });
+    // 星级 / 最高分
+    ctx.font = 'bold 14px ' + FONT;
+    for (let s = 0; s < 3; s++) {
+      ctx.fillStyle = s < b.stars ? '#FFD166' : 'rgba(255,255,255,.12)';
+      ctx.fillText('★', x + cw / 2 - 28 + s * 28, y + 96);
+    }
+
+    if (!locked) {
+      G.buttons.push({ x, y, w: cw, h: ch, cb: () => { G.total = 0; startLevel(i); } });
+    } else {
+      G.buttons.push({ x, y, w: cw, h: ch, cb: () => {
+        G.msg = '先通过第 ' + i + ' 关才能解锁这一关';
+        G.msgT = 1.6;
+        tone(150, 0.12, 'sawtooth', 0.04);
+      } });
+    }
   });
 
-  drawBtn(W / 2 - 110, 600, 220, 52, '返 回 菜 单', '#2c3e50', () => { G.scene = 'menu'; });
+  if (G.msgT > 0) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ff9f6b';
+    ctx.font = 'bold 15px ' + FONT;
+    ctx.fillText(G.msg, W / 2, 590);
+  }
+
+  drawBtn(W / 2 - 110, 606, 220, 52, '返 回 菜 单', '#2c3e50', () => { G.scene = 'menu'; });
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(159,179,200,.35)'; ctx.font = '13px ' + FONT;
-  ctx.fillText('ESC 返回菜单', W / 2, 680);
+  ctx.fillText('ESC 返回菜单 · 进度自动保存在本机浏览器', W / 2, 686);
+}
+
+/* 元件在回路里的电位位置：接 VCC 的靠正极(0)，接 GND 的靠负极(2)，其余居中(1) */
+function netRankOf(p) {
+  const ns = (p && p.nets) || [];
+  if (ns.indexOf('VCC') >= 0) return 0;
+  if (ns.indexOf('GND') >= 0) return 2;
+  return 1;
+}
+
+/* 同一网络里，另一个元件上最近的焊盘（用于信号网络电流方向） */
+function netPartner(p, i, net) {
+  const self = padPositions(p)[i];
+  let best = null, bestD = 1e9;
+  for (const q of G.parts) {
+    if (q === p) continue;
+    const pads = padPositions(q);
+    for (let j = 0; j < pads.length; j++) {
+      if (((q.nets && q.nets[j]) || 'NC') !== net) continue;
+      const d = dist(self.x, self.y, pads[j].x, pads[j].y);
+      if (d < bestD) { bestD = d; best = { p: q, q: pads[j] }; }
+    }
+  }
+  return best;
 }
 
 /* 电路通电效果展示：正面通电 + 镜像的背面焊点成果 */
@@ -1942,13 +2237,16 @@ function drawShowcase() {
   const L = LEVELS[G.level];
   const x = 240, y = 150, w = 800, h = 430;
   const t = G.showcaseT;
+  const ok = G.polarityOK !== false;
+  const badParts = G.parts.filter(p => p.rotOK === false);
+
   ctx.fillStyle = 'rgba(3,7,11,.94)';
   ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center';
 
-  ctx.fillStyle = '#7CFFB2';
+  ctx.fillStyle = ok ? '#7CFFB2' : '#ff6b6b';
   ctx.font = 'bold 15px ' + FONT;
-  ctx.fillText('●  通 电 测 试  ·  电 路 完 成  ●', W / 2, 72);
+  ctx.fillText(ok ? '●  通 电 测 试  ·  电 路 完 成  ●' : '●  通 电 测 试  ·  电 路 不 工 作  ●', W / 2, 72);
   ctx.fillStyle = '#eaf2f7';
   ctx.font = 'bold 30px ' + FONT;
   ctx.fillText(L ? L.circuit : '电路', W / 2, 108);
@@ -1966,45 +2264,109 @@ function drawShowcase() {
   ctx.save();
   ctx.translate(vx1, vy); ctx.scale(s, s); ctx.translate(-x, -y);
   drawPCB();
-  drawPlacedParts();
   ctx.save();
   roundRect(x + 9, y + 9, w - 18, h - 18, 14); ctx.clip();
-  for (const by of [y + 58, y + h - 58]) {
+
+  // 主干：VCC 自右向左送电，GND 自左向右回电（方向相反才看得出「去」和「回」）
+  const busY = [y + 58, y + h - 58];
+  for (const by of busY) {
+    ctx.strokeStyle = 'rgba(16,58,120,.5)'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(x + 30, by); ctx.lineTo(x + w - 30, by); ctx.stroke();
+    ctx.strokeStyle = 'rgba(96,178,255,.55)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x + 30, by); ctx.lineTo(x + w - 30, by); ctx.stroke();
+  }
+  // J1 电源接入点
+  ctx.fillStyle = 'rgba(96,178,255,.9)';
+  ctx.beginPath(); ctx.arc(x + w - 130, busY[0], 8, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,159,107,.9)';
+  ctx.beginPath(); ctx.arc(x + w - 130, busY[1], 8, 0, TAU); ctx.fill();
+
+  // 信号网络细连线：让「焊盘 → 焊盘」的电流方向有路可循
+  const seenLine = {};
+  for (const p of G.parts) {
+    const pads = padPositions(p);
+    pads.forEach((q, i) => {
+      const net = (p.nets && p.nets[i]) || 'NC';
+      if (net === 'NC' || net === 'VCC' || net === 'GND') return;
+      const o = netPartner(p, i, net);
+      if (!o) return;
+      const k1 = [Math.round(q.x), Math.round(q.y), Math.round(o.q.x), Math.round(o.q.y)].join('_');
+      const k2 = [Math.round(o.q.x), Math.round(o.q.y), Math.round(q.x), Math.round(q.y)].join('_');
+      if (seenLine[k1] || seenLine[k2]) return;
+      seenLine[k1] = 1;
+      ctx.strokeStyle = 'rgba(150,220,255,.16)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(o.q.x, o.q.y); ctx.stroke();
+    });
+  }
+
+  // 通孔焊盘（正反面都看得见）
+  for (const p of G.parts) {
+    for (const q of padPositions(p)) {
+      ctx.fillStyle = 'rgba(198,152,58,.8)';
+      ctx.beginPath(); ctx.arc(q.x, q.y, 7, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#0a2a20';
+      ctx.beginPath(); ctx.arc(q.x, q.y, 3.2, 0, TAU); ctx.fill();
+    }
+  }
+
+  // 主干光点
+  for (let bi = 0; bi < 2; bi++) {
     for (let k = 0; k < 7; k++) {
-      const px = x + 30 + ((t * 150 + k * 118) % (w - 60));
-      const g = ctx.createRadialGradient(px, by, 0, px, by, 15);
+      const ph = (t * 150 + k * 118) % (w - 60);
+      const px = bi === 0 ? x + w - 30 - ph : x + 30 + ph;
+      const g = ctx.createRadialGradient(px, busY[bi], 0, px, busY[bi], 15);
       g.addColorStop(0, 'rgba(180,230,255,.85)');
       g.addColorStop(1, 'rgba(96,178,255,0)');
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(px, by, 15, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(px, busY[bi], 15, 0, TAU); ctx.fill();
     }
   }
+
+  // 每个焊盘按「真实所属网络」决定电流方向，不再按 y 坐标就近汇流
   for (const p of G.parts) {
-    for (const q of padPositions(p)) {
-      const ph = (t * 1.6 + q.x / 400) % 1;
-      const py = q.y + ((q.y < y + h / 2 ? y + 58 : y + h - 58) - q.y) * ph;
-      ctx.fillStyle = 'rgba(190,235,255,' + (0.7 * (1 - ph)) + ')';
-      ctx.beginPath(); ctx.arc(q.x, py, 3.2, 0, TAU); ctx.fill();
-    }
+    const pads = padPositions(p);
+    pads.forEach((q, i) => {
+      const net = (p.nets && p.nets[i]) || 'NC';
+      let from = null, to = null;
+      if (net === 'VCC') { from = { x: q.x, y: y + 58 }; to = q; }
+      else if (net === 'GND') { from = q; to = { x: q.x, y: y + h - 58 }; }
+      else if (net !== 'NC') {
+        const other = netPartner(p, i, net);
+        if (!other) return;
+        const up = netRankOf(p) <= netRankOf(other.p);
+        from = up ? q : other.q;
+        to = up ? other.q : q;
+      } else return;
+      const ph = (t * 0.7 + (q.x + q.y) / 460) % 1;
+      const px = from.x + (to.x - from.x) * ph;
+      const py = from.y + (to.y - from.y) * ph;
+      ctx.fillStyle = 'rgba(190,235,255,' + (0.85 * Math.sin(Math.PI * ph)).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(px, py, 3.4, 0, TAU); ctx.fill();
+    });
   }
   ctx.restore();
-  for (const p of G.parts) {
-    if (p.type === 'led') {
-      const pulse = 0.55 + 0.45 * Math.sin(t * 7 + p.tx / 90);
-      const g = ctx.createRadialGradient(p.tx, p.ty, 0, p.tx, p.ty, 30 + pulse * 14);
-      g.addColorStop(0, 'rgba(255,120,90,' + (0.45 + pulse * 0.4) + ')');
-      g.addColorStop(1, 'rgba(255,70,50,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(p.tx, p.ty, 30 + pulse * 14, 0, TAU); ctx.fill();
-      ctx.fillStyle = 'rgba(255,220,200,' + (0.7 + pulse * 0.3) + ')';
-      ctx.beginPath(); ctx.arc(p.tx, p.ty, 8, 0, TAU); ctx.fill();
-    }
-    if (p.type === 'buzzer') {
-      for (let k = 0; k < 3; k++) {
-        const rr = 16 + ((t * 55 + k * 20) % 60);
-        ctx.strokeStyle = 'rgba(124,255,178,' + Math.max(0, 0.5 - rr / 150) + ')';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(p.tx, p.ty, rr, 0, TAU); ctx.stroke();
+
+  drawPlacedParts(true);
+
+  if (ok) {
+    for (const p of G.parts) {
+      if (p.type === 'led') {
+        const pulse = 0.55 + 0.45 * Math.sin(t * 7 + p.tx / 90);
+        const g = ctx.createRadialGradient(p.tx, p.ty, 0, p.tx, p.ty, 30 + pulse * 14);
+        g.addColorStop(0, 'rgba(255,120,90,' + (0.45 + pulse * 0.4) + ')');
+        g.addColorStop(1, 'rgba(255,70,50,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(p.tx, p.ty, 30 + pulse * 14, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(255,220,200,' + (0.7 + pulse * 0.3) + ')';
+        ctx.beginPath(); ctx.arc(p.tx, p.ty, 8, 0, TAU); ctx.fill();
+      }
+      if (p.type === 'buzzer') {
+        for (let k = 0; k < 3; k++) {
+          const rr = 16 + ((t * 55 + k * 20) % 60);
+          ctx.strokeStyle = 'rgba(124,255,178,' + Math.max(0, 0.5 - rr / 150) + ')';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(p.tx, p.ty, rr, 0, TAU); ctx.stroke();
+        }
       }
     }
   }
@@ -2021,26 +2383,81 @@ function drawShowcase() {
     ctx.font = '14px ' + FONT;
     ctx.fillText(L.desc, W / 2, 500);
   }
-  ctx.fillStyle = '#7CFFB2';
-  ctx.font = 'bold 18px ' + FONT;
-  ctx.fillText('✓ 焊点全部连通，电路工作正常', W / 2, 534);
 
-  drawBtn(W / 2 - 220, 562, 200, 46, '继 续', '#16c79a', () => { G.scene = 'result'; G.buttons = []; });
-  drawBtn(W / 2 + 20, 562, 200, 46, '重玩本关', '#2c3e50', () => startLevel(G.level));
+  if (ok) {
+    ctx.fillStyle = '#7CFFB2';
+    ctx.font = 'bold 18px ' + FONT;
+    ctx.fillText('✓ 电流从 VCC(+) 流出、经负载回到 GND(−)，回路闭合，电路工作正常', W / 2, 534);
+    drawBtn(W / 2 - 220, 562, 200, 46, '继 续', '#16c79a', () => { G.scene = 'result'; G.buttons = []; });
+    drawBtn(W / 2 + 20, 562, 200, 46, '重玩本关', '#2c3e50', () => startLevel(G.level));
+  } else {
+    ctx.fillStyle = '#ff6b6b';
+    ctx.font = 'bold 18px ' + FONT;
+    const names = badParts.map(p => p.ref).join('、') || '极性元件';
+    ctx.fillText('✗ ' + names + ' 极性装反，电路不工作', W / 2, 528);
+    ctx.fillStyle = 'rgba(255,159,107,.9)';
+    ctx.font = '14px ' + FONT;
+    ctx.fillText('极性元件必须让 1 脚（正极/阴极）对准丝印标记，装反了等于把元件插倒了', W / 2, 552);
+    drawBtn(W / 2 - 230, 574, 210, 46, '返工重装', '#16c79a', () => reworkLevel());
+    drawBtn(W / 2 + 20, 574, 210, 46, '重玩本关', '#2c3e50', () => startLevel(G.level));
+  }
+}
+
+/* 返工：把装反的元件拆下来（退锡），回到正面重装 */
+function reworkLevel() {
+  for (const p of G.parts) {
+    if (p.rotOK === false) {
+      p.placed = false;
+      p.soldered = false;
+      p.quality = 0;
+      p.burned = false;
+      p.pins.forEach(pin => { pin.soldered = false; pin.quality = 0; pin.burned = false; });
+    }
+  }
+  G.soldering = false;
+  G.active = null;
+  G.heat = 0;
+  G.scene = 'play';
+  G.flipAngle = 0;
+  G.flipTarget = 0;
+  G.picked = null;
+  G.polarityOK = true;
+  G.buttons = [];
+  G.msg = '装反的元件已拆下退锡，重新放上去（R 键旋转）';
+  G.msgT = 3;
+  tone(300, 0.16, 'square', 0.06);
 }
 
 function drawResult() {
-  ctx.fillStyle = 'rgba(4,8,12,.92)';
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#08131a');
+  bg.addColorStop(1, '#04080c');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
   const ok = G.resultDone;
+  const avg = G.resultAvg;
+  const stars = G.resultStars || 0;
   ctx.textAlign = 'center';
 
   ctx.fillStyle = ok ? '#7CFFB2' : '#ff6b6b';
-  ctx.font = 'bold 54px ' + FONT;
-  ctx.fillText(ok ? '电 路 完 成' : '电 路 未 完 成', W / 2, 168);
+  ctx.font = 'bold 46px ' + FONT;
+  ctx.fillText(ok ? '电 路 完 成' : '电 路 未 完 成', W / 2, 92);
 
-  const avg = G.resultAvg;
+  // 星级：全部焊点 ≥90 三星、≥70 两星、≥45 一星
+  for (let i = 0; i < 3; i++) {
+    ctx.fillStyle = i < stars ? '#FFD166' : 'rgba(255,255,255,.12)';
+    ctx.font = 'bold 40px ' + FONT;
+    ctx.fillText('★', W / 2 - 62 + i * 62, 148);
+  }
+  const starTxt = stars === 3 ? '焊王级焊点 · 全部引脚 ≥90 分'
+    : stars === 2 ? '熟练焊工 · 全部引脚 ≥70 分'
+    : stars === 1 ? '及格焊工 · 还有焊点不到 70 分'
+    : '仍有虚焊 / 烧板，未评级';
+  ctx.fillStyle = stars === 3 ? '#FFD166' : 'rgba(159,179,200,.75)';
+  ctx.font = 'bold 14px ' + FONT;
+  ctx.fillText(starTxt, W / 2, 176);
+
   const grade = avg >= 90 ? 'S' : avg >= 80 ? 'A' : avg >= 65 ? 'B' : avg >= 50 ? 'C' : 'D';
   const gColor = { S: '#7CFFB2', A: '#FFD166', B: '#6ec6ff', C: '#ffa94d', D: '#ff6b6b' }[grade];
 
@@ -2048,54 +2465,101 @@ function drawResult() {
   ctx.shadowColor = gColor;
   ctx.shadowBlur = 40;
   ctx.fillStyle = gColor;
-  ctx.font = 'bold 130px ' + FONT;
-  ctx.fillText(grade, W / 2, 330);
+  ctx.font = 'bold 96px ' + FONT;
+  ctx.fillText(grade, W / 2, 272);
   ctx.restore();
 
   ctx.fillStyle = '#9fb3c8';
-  ctx.font = '20px ' + FONT;
+  ctx.font = '17px ' + FONT;
   const doneCount = G.parts.filter(p => p.soldered).length;
   ctx.fillText('平均质量 ' + Math.round(avg) + ' 分 · 完成 ' + doneCount + ' / ' + G.parts.length +
-    ' · 本关得分 ' + G.score, W / 2, 382);
+    ' · 本关得分 ' + G.score, W / 2, 304);
 
-  ctx.fillStyle = 'rgba(159,179,200,.6)';
-  ctx.font = '15px ' + FONT;
-  ctx.fillText('累计总分 ' + G.total, W / 2, 412);
+  ctx.fillStyle = 'rgba(159,179,200,.72)';
+  ctx.font = '14px ' + FONT;
+  const tb = G.resultBonus ? '（含用时奖励 +' + G.resultBonus + '）' : '';
+  ctx.fillText('用时 ' + fmtTime(G.resultTime) + ' · 目标 ' + fmtTime(G.timeTarget) + tb +
+    ' · 烧板 ' + G.burns + ' 次 · 累计总分 ' + G.total, W / 2, 330);
 
   ctx.fillStyle = 'rgba(120,200,255,.95)';
-  ctx.font = 'bold 16px ' + FONT;
-  ctx.fillText('电路：' + LEVELS[G.level].circuit, W / 2, 436);
-  ctx.fillStyle = 'rgba(159,179,200,.72)';
+  ctx.font = 'bold 15px ' + FONT;
+  ctx.fillText('电路：' + LEVELS[G.level].circuit, W / 2, 360);
+  ctx.fillStyle = 'rgba(159,179,200,.7)';
   ctx.font = '13px ' + FONT;
-  ctx.fillText(LEVELS[G.level].desc, W / 2, 456);
+  ctx.fillText(LEVELS[G.level].desc, W / 2, 382);
 
+  // 元件清单（位号 / 参数 / 作用），让「参数值」成为可读的收获
+  const cols = 2, cw = 470;
+  const x0 = W / 2 - cw - 10;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,209,102,.85)';
+  ctx.font = 'bold 13px ' + FONT;
+  ctx.fillText('— 元件清单（位号 / 参数 / 作用）—', W / 2, 420);
+  G.parts.forEach((p, i) => {
+    const c = i % cols, r = Math.floor(i / cols);
+    const px = x0 + c * (cw + 20), py = 450 + r * 26;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = p.rotOK === false ? '#ff9f6b' : '#7CFFB2';
+    ctx.font = 'bold 13px ' + FONT;
+    ctx.fillText((p.ref || '') + (p.rotOK === false ? ' ⚠极性' : ''), px, py);
+    ctx.fillStyle = '#cfe3d8';
+    ctx.font = '13px ' + FONT;
+    ctx.fillText(p.v || '—', px + 78, py);
+    ctx.fillStyle = 'rgba(159,179,200,.72)';
+    ctx.fillText(p.fn || '', px + 230, py);
+  });
+
+  const bx = W / 2 - 220;
   if (ok) {
-    drawBtn(W / 2 - 220, 470, 200, 62, '下 一 关', '#16c79a', () => startLevel(G.level + 1));
+    const last = G.level + 1 >= LEVELS.length;
+    drawBtn(bx, 578, 200, 58, last ? '看 结 局' : '下 一 关', '#16c79a', () => startLevel(G.level + 1));
   } else {
-    drawBtn(W / 2 - 220, 470, 200, 62, '重 试', '#16c79a', () => startLevel(G.level));
+    drawBtn(bx, 578, 200, 58, '重 试', '#16c79a', () => startLevel(G.level));
   }
-  drawBtn(W / 2 + 20, 470, 200, 62, '主 菜 单', '#2c3e50', () => { G.scene = 'menu'; });
+  drawBtn(W / 2 + 20, 578, 200, 58, '主 菜 单', '#2c3e50', () => { G.scene = 'menu'; });
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(159,179,200,.45)';
+  ctx.font = '12px ' + FONT;
+  ctx.fillText('本关最高分 ' + bestOf(G.level).score + ' · 最高 ' + bestOf(G.level).stars + ' 星' +
+    (stars === 3 ? ' · 已解锁「焊王」评价' : ' · 全部引脚 ≥90 分可拿三星'), W / 2, 668);
 }
 
 function drawFinal() {
-  ctx.fillStyle = 'rgba(4,8,12,.92)';
+  const bg2 = ctx.createLinearGradient(0, 0, 0, H);
+  bg2.addColorStop(0, '#0a141c');
+  bg2.addColorStop(1, '#04080c');
+  ctx.fillStyle = bg2;
   ctx.fillRect(0, 0, W, H);
 
+  const maxStars = LEVELS.length * 3;
+  const got = totalStars();
+  const king = got >= maxStars;
+
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#FFD166';
+  ctx.fillStyle = king ? '#FFD166' : 'rgba(159,179,200,.8)';
   ctx.font = '28px ' + FONT;
-  ctx.fillText('★ ★ ★ ★ ★', W / 2, 168);
-  ctx.font = 'bold 76px ' + FONT;
-  ctx.fillText('焊 接 大 师', W / 2, 250);
+  ctx.fillText(king ? '★ ★ ★ ★ ★' : '★ ★ ★ ☆ ☆', W / 2, 158);
+  ctx.font = 'bold 72px ' + FONT;
+  ctx.fillStyle = king ? '#FFD166' : '#cfe3d8';
+  ctx.fillText(king ? '焊 王' : '高 级 焊 工', W / 2, 240);
 
   ctx.fillStyle = '#cfe3d8';
-  ctx.font = '24px ' + FONT;
-  ctx.fillText('你完成了全部 ' + LEVELS.length + ' 块 PCB', W / 2, 306);
-  ctx.fillStyle = '#7CFFB2';
-  ctx.font = 'bold 34px ' + FONT;
-  ctx.fillText('总分 ' + G.total, W / 2, 356);
+  ctx.font = '21px ' + FONT;
+  ctx.fillText(king
+    ? '20 块板全部三星 —— 老黄设计得出，你也焊得回来'
+    : '你完成了全部 ' + LEVELS.length + ' 块 PCB，但还有板没做到三星', W / 2, 292);
 
-  drawBtn(W / 2 - 120, 440, 240, 68, '再 来 一 局', '#16c79a', () => { G.total = 0; startLevel(0); });
+  ctx.fillStyle = '#7CFFB2';
+  ctx.font = 'bold 30px ' + FONT;
+  ctx.fillText('总分 ' + G.total, W / 2, 344);
+  ctx.fillStyle = 'rgba(159,179,200,.8)';
+  ctx.font = '16px ' + FONT;
+  ctx.fillText('累计星级 ' + got + ' / ' + maxStars + '　·　' +
+    (king ? '全部结局已解锁' : '拿满三星可解锁「焊王」结局'), W / 2, 376);
+
+  drawBtn(W / 2 - 250, 440, 230, 64, '再 来 一 局', '#16c79a', () => { G.total = 0; startLevel(0); });
+  drawBtn(W / 2 + 20, 440, 230, 64, '主 菜 单', '#2c3e50', () => { G.scene = 'menu'; });
 }
 
 /* ---------------- 剧情界面 ---------------- */
@@ -2229,6 +2693,10 @@ function render() {
     drawShowcase();
     return;
   }
+  if (G.scene === 'result') {
+    drawResult();
+    return;
+  }
 
   ctx.save();
 
@@ -2257,8 +2725,6 @@ function render() {
   drawParticles();
   if (Math.cos(G.flipAngle) > 0.02) drawPicked();
   drawMsg();
-
-  if (G.scene === 'result') drawResult();
 
   ctx.restore();
   drawFloats();

@@ -7,14 +7,53 @@
 <style data-page-node-id="PyWiSvU9cuYcsj7p3sy0Th" data-pnid-children="O40GresOxjfxbRSMr0OQE5">
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; height: 100%; background: #060a0e; overflow: hidden;
-    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    /* 全站禁止选中：长按焊接/拖动时不再跳出蓝色文字选区 */
+    -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  canvas, #rotateTip, #rotBack { -webkit-user-select: none; -moz-user-select: none;
+    user-select: none; -webkit-touch-callout: none; }
   #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
   canvas { display: block; border-radius: 14px; box-shadow: 0 24px 80px rgba(0,0,0,.65); cursor: none;
     touch-action: none; }
+  #rotateTip { position: fixed; inset: 0; z-index: 20; display: none;
+    align-items: center; justify-content: center; flex-direction: column;
+    background: radial-gradient(120% 80% at 50% 20%, #0c1a22 0%, #04080c 70%);
+    color: #eaf2f7; text-align: center; padding: 26px; }
+  #rotateTip.show { display: flex; }
+  #rotateTip .ph { width: 92px; height: 152px; border: 3px solid #7CFFB2; border-radius: 15px;
+    margin-bottom: 30px; position: relative; animation: tipRot 2.4s ease-in-out infinite; }
+  #rotateTip .ph::after { content: ''; position: absolute; left: 50%; bottom: 9px; width: 34px; height: 4px;
+    background: #7CFFB2; border-radius: 2px; transform: translateX(-50%); }
+  @keyframes tipRot { 0%, 28% { transform: rotate(0deg); } 68%, 100% { transform: rotate(90deg); } }
+  #rotateTip h3 { font-size: 21px; margin: 0 0 12px; color: #7CFFB2; letter-spacing: 1px; }
+  #rotateTip p { font-size: 13.5px; color: #9fb3c8; margin: 4px 0; line-height: 1.75; }
+  #rotateTip .acts { margin-top: 28px; display: flex; flex-direction: column; gap: 12px;
+    width: 100%; max-width: 290px; }
+  #rotateTip button { -webkit-appearance: none; appearance: none; border: 0; border-radius: 12px;
+    padding: 14px 16px; font-size: 15px; font-weight: 700; letter-spacing: .5px;
+    font-family: inherit; color: #04120d; background: #7CFFB2; }
+  #rotateTip button.ghost { background: rgba(124,255,178,.1); color: #9fe8c4;
+    border: 1px solid rgba(124,255,178,.45); font-weight: 600; font-size: 13.5px; }
+  #rotBack { position: fixed; z-index: 30; display: none; left: 10px; top: 10px;
+    padding: 7px 11px; border-radius: 9px; opacity: .62;
+    background: rgba(6,16,13,.86); color: #7CFFB2; border: 1px solid rgba(124,255,178,.45);
+    font-size: 11px; font-family: inherit; }
 </style>
 </head>
 <body data-page-node-id="5pu8lOTB3NaBAY70b2giSn">
 <div data-page-node-id="DyMoPciPYGJo5uDActs2TY" id="wrap"><canvas data-page-node-id="PwzziKKFDt1q1BQv9whvdr" id="game"></canvas></div>
+<div id="rotateTip">
+  <div class="ph"></div>
+  <h3>把手机横过来</h3>
+  <p>焊台是横向 16:9 的视野</p>
+  <p>竖屏会缩得很小，横屏后焊点和按钮才看得清</p>
+  <div class="acts">
+    <button id="rotNative">全屏 · 自动横屏</button>
+    <button id="rotForce" class="ghost">转不了屏？直接把画面横过来</button>
+  </div>
+</div>
+<button id="rotBack">↺ 恢复竖屏</button>
 <script data-page-node-id="Q4mnfLbsChO3y36jw63Bcq" data-pnid-children="mjjBhrJgKixggtDXWsGbW4">
 "use strict";
 
@@ -37,16 +76,100 @@ const TAU = Math.PI * 2;
 
 /* ---------------- 画布自适应 ---------------- */
 let DPR = 1;
-function fit() {
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
+let VIEW_S = 1;                 // 画布实际显示缩放（1 = 1280×720 原尺寸）
+let UI_SMALL = false;           // 手机横屏时画布只有 0.5x，字要放大一档才看得清
+const IS_TOUCH = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+  ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+
+/* ---------------- 强制横屏：浏览器不许转屏时的兜底 ----------------
+   手机浏览器里网页无权锁方向（iOS 完全不给，微信/内置浏览器更不给），
+   所以除了「全屏 + 原生横屏」，还留了一条纯 CSS 的路：把画布转 90° 铺满竖屏。
+   走这条路时坐标要自己反算，见 getPos()。 */
+const ROT_KEY = 'hw_rotate_ok';
+const ROT = { on: false, w: 0, h: 0 };
+function isPortrait() { return window.innerHeight > window.innerWidth * 1.05; }
+function rotFlag() { try { return localStorage.getItem(ROT_KEY) === '1'; } catch (e) { return false; } }
+function setRotFlag(v) { try { v ? localStorage.setItem(ROT_KEY, '1') : localStorage.removeItem(ROT_KEY); } catch (e) {} }
+
+function layoutCanvas() {
   const s = Math.min(window.innerWidth / W, window.innerHeight / H);
-  canvas.style.width = (W * s) + 'px';
-  canvas.style.height = (H * s) + 'px';
+  const sRot = Math.min(window.innerHeight / W, window.innerWidth / H);
+  VIEW_S = ROT.on ? sRot : s;
+  UI_SMALL = VIEW_S < 0.62;
   canvas.width = W * DPR;
   canvas.height = H * DPR;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  if (ROT.on) {
+    // 画布显示尺寸换成「高 × 宽」，再绕中心顺时针转 90°，正好铺满竖屏
+    ROT.w = window.innerHeight; ROT.h = window.innerWidth;
+    canvas.style.position = 'fixed';
+    canvas.style.left = '50%'; canvas.style.top = '50%';
+    canvas.style.marginLeft = (-ROT.w / 2) + 'px';
+    canvas.style.marginTop = (-ROT.h / 2) + 'px';
+    canvas.style.width = ROT.w + 'px';
+    canvas.style.height = ROT.h + 'px';
+    canvas.style.transformOrigin = 'center center';
+    canvas.style.transform = 'rotate(90deg)';
+  } else {
+    canvas.style.position = '';
+    canvas.style.left = ''; canvas.style.top = '';
+    canvas.style.marginLeft = ''; canvas.style.marginTop = '';
+    canvas.style.transform = '';
+    canvas.style.width = (W * s) + 'px';
+    canvas.style.height = (H * s) + 'px';
+  }
+
+  const tip = document.getElementById('rotateTip');
+  if (tip) tip.classList.toggle('show', IS_TOUCH && isPortrait() && !ROT.on);
+  const back = document.getElementById('rotBack');
+  if (back) back.style.display = ROT.on ? 'block' : 'none';
 }
+
+function fit() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  if (!IS_TOUCH || !isPortrait()) ROT.on = false;   // 手机横过来了就恢复常规布局
+  else if (rotFlag()) ROT.on = true;                // 上次选过「直接横过来」，这次继续
+  layoutCanvas();
+}
+
+function goRotate(on) {
+  ROT.on = !!on && IS_TOUCH && isPortrait();
+  setRotFlag(ROT.on);
+  layoutCanvas();
+}
+
+/* 全屏 + 原生锁横屏：Android Chrome 有效；失败（iOS / 内置浏览器）就退到软件横屏 */
+function nativeLandscape() {
+  const el = document.documentElement;
+  let p = Promise.resolve();
+  try {
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      p = el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    }
+  } catch (e) {}
+  p.then(() => {
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        return screen.orientation.lock('landscape').catch(() => {});
+      }
+    } catch (e) {}
+  }).then(() => {
+    setTimeout(() => { if (isPortrait()) goRotate(true); else layoutCanvas(); }, 420);
+  });
+}
+
+(function wireRotate() {
+  const n = document.getElementById('rotNative');
+  const f = document.getElementById('rotForce');
+  const b = document.getElementById('rotBack');
+  if (n) n.addEventListener('click', nativeLandscape);
+  if (f) f.addEventListener('click', () => goRotate(true));
+  if (b) b.addEventListener('click', () => goRotate(false));
+})();
+
 window.addEventListener('resize', fit);
+window.addEventListener('orientationchange', () => setTimeout(fit, 240));
 fit();
 
 /* ---------------- 小工具 ---------------- */
@@ -55,6 +178,11 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const dist = (x1, y1, x2, y2) => Math.hypot(x2 - x1, y2 - y1);
 
 function f(size, bold) { return (bold ? 'bold ' : '') + size + 'px ' + FONT; }
+/* 小屏字号：画布被缩到 0.54，字号按 1.5 倍补回来（只放大文字，不改版面坐标） */
+function fs(size, bold) {
+  const n = UI_SMALL ? Math.round(size * 1.5) : size;
+  return (bold ? 'bold ' : '') + n + 'px ' + FONT;
+}
 
 function roundRect(x, y, w, h, r) {
   r = Math.min(r, w / 2, h / 2);
@@ -140,13 +268,14 @@ const PART_DEF = {
 
 /* 位号 / 作用文字的上下偏移：芯片本体高，标签要躲到本体外面 */
 function partLabelY(p) {
+  const k = UI_SMALL ? 1.35 : 1;
   if (p.type === 'chip') {
     const rows = Math.floor((p.dip || 8) / 2);
     const gap = rows <= 4 ? 20 : (rows <= 7 ? 16 : 15);
     const hh = (rows - 1) * gap / 2 + 9;
-    return { up: hh + 13, down: hh + 21 };
+    return { up: (hh + 13) * k, down: (hh + 21) * k };
   }
-  return { up: 26, down: 46 };
+  return { up: 26 * k, down: 46 * k };
 }
 
 /* 极性元件的 1 脚（正极/阴极）标记：画在元件 1 脚旁边的小圆点 + “1” */
@@ -450,12 +579,21 @@ const G = {
   showcaseT: 0,             // 通电效果展示计时
   flipAngle: 0,             // 0 = 正面, Math.PI = 背面
   flipTarget: 0,            // 翻转动画目标角度
-  story: null               // { chapter, lines, idx, ch, onDone }
+  story: null,              // { chapter, lines, idx, ch, onDone }
+  softFx: null              // 买软件后的「能力激活」终端动画 { t, dur, q }
 };
 
 /* ---------------- 存档（localStorage）：解锁进度 / 每关最高分 / 星级 ---------------- */
 const SAVE_KEY = 'hanwang_pcb_save_v1';
-const SAVE = { best: {}, unlocked: 0, total: 0 };
+const SAVE = {
+  best: {}, unlocked: 0, total: 0,
+  inv: { can: 0, water: 0, cell: 0 },
+  rep: {},                    // 单号 -> 'ok' | 'fail'
+  cash: 0,                    // 维修站现金（经营玩法：赚了钱买软件）
+  soft: {},                   // 已购软件 / 工具：id -> true
+  introSeen: false,           // 出师过渡只播一次
+  ending: false               // 主线结局是否已看
+};
 
 function loadSave() {
   try {
@@ -466,6 +604,12 @@ function loadSave() {
       SAVE.best = o.best || {};
       SAVE.unlocked = clamp(o.unlocked | 0, 0, LEVELS.length - 1);
       SAVE.total = o.total || 0;
+      SAVE.inv = o.inv || { can: 0, water: 0, cell: 0 };
+      SAVE.rep = o.rep || {};
+      SAVE.cash = o.cash | 0;
+      SAVE.soft = o.soft || {};
+      SAVE.introSeen = !!o.introSeen;
+      SAVE.ending = !!o.ending;
     }
   } catch (e) {}
 }
@@ -690,7 +834,7 @@ function screenToBoard(pos) {
 
 /* 背面找到烙铁尖下最近的「未焊引脚」，返回 {idx, pinIndex}，没有则 null */
 function findWeldPad(pos) {
-  let best = null, bestD = 24;
+  let best = null, bestD = IS_TOUCH ? 32 : 24;   // 手指比鼠标粗，触屏放宽命中范围
   for (let i = 0; i < G.parts.length; i++) {
     const p = G.parts[i];
     if (!p.placed || !p.pins) continue;
@@ -864,18 +1008,20 @@ function padInSafeZone(part) {
 /* 手上元件旋转 180°（极性件：1 脚位置要跟丝印标记对齐） */
 function rotatePicked() {
   if (!G.picked) {
-    G.msg = '先拿起一个元件，再按 R 旋转';
+    G.msg = IS_TOUCH ? '先在托盘点一个元件，再点「旋转 180°」' : '先拿起一个元件，再按 R 旋转';
     G.msgT = 1.4;
     return;
   }
   const part = G.parts[G.picked.idx];
-  if (!part.polar) {
-    G.msg = (part.ref || '这个元件') + ' 是无极性元件，正反装都能用';
-    G.msgT = 1.6;
-    return;
-  }
+  // 所有元件都能转：无极性件转了不扣分，但手上要看得见变化，否则会以为「按了没反应」
   part.prot = ((part.prot || 0) + 180) % 360;
+  part.spinT = 1;                                  // 视觉上真转半圈（见 drawPicked）
   tone(480, 0.05, 'square', 0.04, 120);
+  // 反馈放在顶部消息条：托盘区没有空间给浮动文字，放在手边会被托盘挡住
+  G.msg = part.polar
+    ? '已翻转 180° · 把 1 脚对准丝印标记'
+    : (part.ref || '这个元件') + ' 无极性，翻转不影响安装';
+  G.msgT = 1.8;
 }
 
 function tryPlace(p) {
@@ -896,7 +1042,7 @@ function tryPlace(p) {
     part.rotOK = !part.polar || (((part.prot - part.rot) % 360 + 360) % 360 === 0);
     G.picked = null;
     if (!part.rotOK) {
-      G.msg = '⚠ ' + (part.ref || '元件') + ' 极性标记和丝印没对齐，通电会不工作（R 键可旋转）';
+      G.msg = '⚠ ' + (part.ref || '元件') + ' 极性标记和丝印没对齐，通电会不工作（' + (IS_TOUCH ? '点「旋转 180°」' : 'R 键') + '可旋转）';
       G.msgT = 2.6;
       addFloat(part.tx, part.ty - 34, '极性可疑', '#ff9f6b', 16);
     } else {
@@ -1039,6 +1185,10 @@ function endLevel(done, toShowcase) {
     };
     SAVE.unlocked = Math.min(LEVELS.length - 1, Math.max(SAVE.unlocked, G.level + 1));
     SAVE.total = Math.max(SAVE.total || 0, G.total);
+    // 焊接也进经营账：手稳的人同样能攒钱买软件（首通按星给，复刷减半以下）
+    const firstClear = !b || !b.score;
+    G.resultCash = (firstClear ? 40 : 12) * Math.max(1, stars);
+    SAVE.cash = cash() + G.resultCash;
     writeSave();
   }
 
@@ -1084,6 +1234,14 @@ function addFloat(x, y, text, color, size) {
 
 /* ---------------- 输入 ---------------- */
 function getPos(e) {
+  if (ROT.on) {
+    // 画布绕屏幕中心转了 90°：(u,v) → 屏幕 (-(v-h/2), u-w/2)，反解即可
+    const dx = e.clientX - window.innerWidth / 2;
+    const dy = e.clientY - window.innerHeight / 2;
+    const u = ROT.w / 2 + dy;
+    const v = ROT.h / 2 - dx;
+    return { x: u * W / ROT.w, y: v * H / ROT.h };
+  }
   const r = canvas.getBoundingClientRect();
   return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
 }
@@ -1091,7 +1249,7 @@ function getPos(e) {
 function trayHit(p) {
   const n = G.parts.length;
   if (!n) return -1;
-  const slotW = 86, gap = 8;
+  const slotW = UI_SMALL ? 104 : 86, gap = 8;
   const totalW = n * slotW + (n - 1) * gap;
   const x0 = (W - totalW) / 2;
   const y0 = 614;
@@ -1108,8 +1266,12 @@ function hitBtn(p, b) {
 }
 
 function onDown(e) {
+  // 关键：阻止浏览器默认行为，否则按住拖动/长按会被当成「选中文字 + 拖拽」
+  if (e.preventDefault) e.preventDefault();
   const p = getPos(e);
   G.mx = p.x; G.my = p.y;
+  // 软件激活动画期间：点一下先关掉它，别让点击穿透到下面的按钮
+  if (G.softFx) { G.softFx = null; return; }
   try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
   ac();
 
@@ -1117,6 +1279,13 @@ function onDown(e) {
     if (hitBtn(p, b)) { b.cb(); return; }
   }
   if (G.scene === 'story') { storyNext(); return; }
+  if (G.scene === 'rework') { reworkDown(p); return; }
+  if (G.scene === 'diagnose') {
+    for (const k in TP_POS) {
+      if (dist(p.x, p.y, TP_POS[k].x, TP_POS[k].y) < 18) { measureAt(k); return; }
+    }
+    return;
+  }
   if (G.scene !== 'play') return;
 
   const cosF = Math.cos(G.flipAngle);
@@ -1159,7 +1328,7 @@ function onDown(e) {
   const idx = trayHit(p);
   if (idx >= 0) {
     G.picked = { idx: idx };
-    G.msg = '移到正面虚线位置，点击放置';
+    G.msg = IS_TOUCH ? '点一下虚线位置放下元件' : '移到正面虚线位置，点击放置';
     G.msgT = 2;
     tone(620, 0.06, 'triangle', 0.06);
   }
@@ -1172,6 +1341,7 @@ function onMove(e) {
 
 function onUp() {
   if (G.scene === 'play' && G.soldering) finishSolder();
+  if (G.scene === 'rework') finishRework();
 }
 
 canvas.addEventListener('pointerdown', onDown);
@@ -1190,6 +1360,22 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (G.scene === 'levelselect' && e.key === 'Escape') { e.preventDefault(); G.scene = 'menu'; return; }
+  if (G.scene === 'workbench' && e.key === 'Escape') { e.preventDefault(); G.scene = 'menu'; G.buttons = []; return; }
+  if (G.scene === 'shop' && e.key === 'Escape') { e.preventDefault(); G.scene = 'workbench'; G.buttons = []; return; }
+  if (G.scene === 'rework' && e.key === 'Escape') { e.preventDefault(); G.scene = 'workbench'; G.buttons = []; return; }
+  if (G.scene === 'ending' && e.key === 'Escape') { e.preventDefault(); G.scene = 'menu'; G.buttons = []; return; }
+  if (G.scene === 'diagnose' && e.key === 'Escape') { e.preventDefault(); G.scene = 'workbench'; G.buttons = []; return; }
+  if (G.scene === 'rework' && (e.key === ' ' || e.code === 'Space')) {
+    e.preventDefault();
+    const RW = REP.rw;
+    if (RW && !RW.heating && RW.picked >= 0 && RW_TRAY[RW.picked].kind === 'mos') {
+      RW.heating = true; RW.heat = 0; startHiss();
+    }
+    return;
+  }
+  if (G.scene === 'diagresult' && (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter')) {
+    e.preventDefault(); G.scene = 'workbench'; G.buttons = []; return;
+  }
   if (e.key === 'Escape' && G.picked) { G.picked = null; G.msg = '已放回托盘'; G.msgT = 1; }
   if (e.key === ' ' && G.scene === 'play' && !G.soldering) {
     e.preventDefault();
@@ -1215,14 +1401,26 @@ window.addEventListener('keyup', e => {
     e.preventDefault();
     finishSolder();
   }
+  if (G.scene === 'rework' && REP.rw && REP.rw.heating) {
+    e.preventDefault();
+    finishRework();
+  }
 });
 
 /* ---------------- 更新 ---------------- */
 function update(dt) {
+  if (G.softFx) {
+    G.softFx.t += dt;
+    if (G.softFx.t >= G.softFx.dur) G.softFx = null;
+  }
   // 手追光标，留一点滞后，避免「贴图粘在指针上」的假感
   const hk = Math.min(1, dt * 16);
   G.handX += (G.mx - G.handX) * hk;
   G.handY += (G.my - G.handY) * hk;
+  if (G.picked) {
+    const pk = G.parts[G.picked.idx];
+    if (pk && pk.spinT > 0) pk.spinT = Math.max(0, pk.spinT - dt * 3.6);
+  }
   if (G.scene === 'story' && G.story) {
     const s = G.story, line = s.lines[s.idx];
     if (line) s.ch = Math.min(line[1].length, s.ch + dt * 44);
@@ -1271,6 +1469,46 @@ function update(dt) {
     if (Math.abs(G.flipTarget - G.flipAngle) < 0.001) G.flipAngle = G.flipTarget;
   }
 
+  if (G.scene === 'rework') {
+    const RW = REP.rw;
+    if (RW) {
+      if (RW.heating) {
+        RW.heat = Math.min(100, RW.heat + 46 * dt);
+        if (Math.random() < 0.5) spawnSmoke(G.mx, G.my);
+        if (RW.heat >= 100) finishRework();     // 按住不放会过热，和主玩法一致
+      }
+      if (RW.msgT > 0) RW.msgT -= dt;
+    }
+  }
+  if (G.scene === 'rework' && REP.rw && REP.rw.anim) {
+    const A = REP.rw.anim;
+    A.t += dt;
+    // 元件落到焊盘的一刻：锡光火花 + 一声脆响
+    if (!A.sparked && A.t >= A.dur * 0.36) {
+      A.sparked = true;
+      const qx = TP_POS.Q3.x, qy = TP_POS.Q3.y;
+      spawnSparks(qx, qy + 8, '#FFE28A', 18);
+      spawnSparks(qx, qy + 8, '#8DFFC4', 12);
+      spawnSmoke(qx, qy + 6);
+      tone(1320, 0.09, 'triangle', 0.05, -280);
+    }
+    if (A.t >= A.dur) {
+      REP.rw.anim = null;
+      G.scene = 'repairdone';
+      G.buttons = [];
+    }
+  }
+  if (G.scene === 'repairdone') {
+    REP.doneT += dt;
+    if (REP.doneT > 2.9 && !REP.settled) {
+      settleOrder();                            // 物资与现金只在这里发一次
+      G.scene = 'diagresult';
+      G.buttons = [];
+      tone(700, 0.3, 'triangle', 0.07, 180);
+    }
+  }
+
+  if (REP.noteT > 0) REP.noteT -= dt;
   if (G.scene === 'showcase') G.showcaseT += dt;
   if (G.msgT > 0) G.msgT -= dt;
 }
@@ -1629,7 +1867,7 @@ function drawPCBBack() {
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(255,209,102,.7)';
   ctx.font = '13px ' + FONT;
-  drawBackText('F 键翻回正面放元件', cx, y + 34);
+  drawBackText(IS_TOUCH ? '点右侧「翻回正面」放元件' : 'F 键翻回正面放元件', cx, y + 34);
 }
 
 /* 翻转过程中板子的树脂厚度侧面 */
@@ -1696,9 +1934,10 @@ function drawTargets() {
     drawPolarMark(p, p.tx, p.ty, p.rot, isPicked ? 'rgba(124,255,178,.95)' : 'rgba(124,255,178,.55)');
     const ly = partLabelY(p);
     ctx.textAlign = 'center';
-    ctx.font = 'bold 12px ' + FONT;
+    ctx.font = fs(12, true);
     ctx.fillStyle = isPicked ? 'rgba(124,255,178,.95)' : 'rgba(190,235,215,.85)';
     ctx.fillText(p.ref || '', p.tx, p.ty - ly.up);
+    if (UI_SMALL) continue;            // 手机屏幕太小，作用小字留着只会糊成一片
     ctx.font = '11px ' + FONT;
     ctx.fillStyle = 'rgba(190,235,215,.62)';
     ctx.fillText(p.fn || '', p.tx, p.ty + ly.down);
@@ -1717,10 +1956,10 @@ function drawPlacedParts(simple) {
     drawPolarMark(p, p.tx, p.ty, p.prot, p.rotOK === false ? '#ff6b6b' : 'rgba(124,255,178,.9)');
     const ly = partLabelY(p);
     ctx.textAlign = 'center';
-    ctx.font = 'bold 12px ' + FONT;
+    ctx.font = fs(12, true);
     ctx.fillStyle = p.rotOK === false ? '#ff9f6b' : 'rgba(124,255,178,.95)';
     ctx.fillText(p.ref || '', p.tx, p.ty - ly.up);
-    if (simple) continue;              // 通电展示里只留位号，避免小字糊成一片
+    if (simple || UI_SMALL) continue;  // 通电展示 / 手机屏：只留位号，避免小字糊成一片
     ctx.font = '11px ' + FONT;
     ctx.fillStyle = 'rgba(207,227,216,.78)';
     ctx.fillText(p.fn || '', p.tx, p.ty + ly.down);
@@ -1739,6 +1978,17 @@ function drawHandGrab(x, y) {
   ctx.translate(x, y);
   ctx.rotate(-0.15);
   ctx.drawImage(HAND_GRAB_IMG, -20, -30, 170, 232);
+  ctx.restore();
+}
+
+/* 手 + 元件的整体变换：触屏时一起缩小、一起挪，保证「手套捏着元件」不错位
+   （只影响显示，落点判定仍用 G.mx/G.my 与 p.tx/p.ty） */
+function handGroup(x, y, draw) {
+  ctx.save();
+  ctx.translate(x, y);
+  if (IS_TOUCH) { ctx.scale(0.74, 0.74); ctx.translate(46, 34); }
+  ctx.translate(-x, -y);
+  draw();
   ctx.restore();
 }
 
@@ -1822,7 +2072,7 @@ function drawActive() {
       ctx.fillText('这个元件还没放，先翻回正面放上', W / 2, 400);
     } else if (!placed) {
       ctx.fillStyle = 'rgba(255,209,102,.9)';
-      ctx.fillText('先按 F 翻回正面放元件', W / 2, 400);
+      ctx.fillText(IS_TOUCH ? '先点「翻回正面」去放元件' : '先按 F 翻回正面放元件', W / 2, 400);
     } else if (pending) {
       ctx.fillStyle = 'rgba(255,209,102,.9)';
       ctx.fillText('把烙铁移到金色引脚铜圈上', W / 2, 400);
@@ -1847,25 +2097,22 @@ function drawPicked() {
     ctx.beginPath(); ctx.arc(p.tx, p.ty, 32, 0, TAU); ctx.fill();
   }
   ctx.globalAlpha = near ? 1 : 0.82;
-  drawPartShape(p.type, G.handX, G.handY, p.prot, p.dip);
-  drawPolarMark(p, G.handX, G.handY, p.prot, '#FFD166');
-  drawHandGrab(G.handX, G.handY);   // 手指压住元件边缘，看着像捏着
+  const spin = (p.spinT || 0) * 180;               // 翻转动画：从旧角度平滑转到新角度
+  // 元件与手套放进同一个变换块：触屏上一起缩、一起挪，不再「手套偏到一边、元件留在原地」
+  handGroup(G.handX, G.handY, () => {
+    drawPartShape(p.type, G.handX, G.handY, p.prot - spin, p.dip);
+    drawPolarMark(p, G.handX, G.handY, p.prot - spin, '#FFD166');
+    drawHandGrab(G.handX, G.handY);   // 手指压住元件边缘，看着像捏着
+  });
   ctx.globalAlpha = 1;
 
-  // 旋转提示：手边一行小字，手机可点右上角「旋转元件」
-  if (p.polar) {
-    ctx.textAlign = 'center';
-    ctx.font = '12px ' + FONT;
-    ctx.fillStyle = 'rgba(255,209,102,.85)';
-    ctx.fillText('R 旋转 · 1 脚对准丝印标记', G.handX, G.handY + 34);
-  }
 }
 
 /* ---------------- 绘制：托盘 / HUD ---------------- */
 function drawTray() {
   const n = G.parts.length;
   if (!n) return;
-  const slotW = 86, gap = 8;
+  const slotW = UI_SMALL ? 104 : 86, gap = 8;
   const totalW = n * slotW + (n - 1) * gap;
   const x0 = (W - totalW) / 2;
   const y0 = 614, h = 86;
@@ -1898,9 +2145,9 @@ function drawTray() {
     drawPartShape(p.type, 0, 0, 0, p.dip);
     ctx.restore();
     ctx.fillStyle = '#9fb3c8';
-    ctx.font = '13px ' + FONT; ctx.textAlign = 'center';
+    ctx.font = fs(13); ctx.textAlign = 'center';
     ctx.fillText(PART_DEF[p.type].name, x + slotW / 2, y0 + 66);
-    if (p.v) {
+    if (p.v && !UI_SMALL) {
       ctx.fillStyle = 'rgba(255,209,102,.72)';
       ctx.font = '10px ' + FONT;
       const vs = p.v.length > 12 ? p.v.slice(0, 12) + '…' : p.v;
@@ -1910,8 +2157,8 @@ function drawTray() {
 
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(159,179,200,.45)';
-  ctx.font = '13px ' + FONT;
-  ctx.fillText(Math.cos(G.flipAngle) < 0 ? '背面焊接区 · F 键翻回正面拿元件' : '零件托盘 · 点击拿起元件 · R 旋转', x0 - 28, 665);
+  ctx.font = fs(13);
+  ctx.fillText(Math.cos(G.flipAngle) < 0 ? (IS_TOUCH ? '背面焊接区 · 点右侧「翻回正面」' : '背面焊接区 · F 键翻回正面拿元件') : (IS_TOUCH ? '零件托盘 · 点一下拿起元件' : '零件托盘 · 点击拿起元件 · R 旋转'), x0 - 28, 665);
 }
 
 function fmtTime(t) {
@@ -1922,16 +2169,16 @@ function fmtTime(t) {
 function drawHUD() {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#cfe3d8';
-  ctx.font = 'bold 19px ' + FONT;
+  ctx.font = fs(19, true);
   ctx.fillText('第 ' + (G.level + 1) + ' 关 · ' + LEVELS[G.level].name, 40, 48);
   ctx.fillStyle = 'rgba(120,200,255,.92)';
-  ctx.font = '13px ' + FONT;
+  ctx.font = fs(13);
   ctx.fillText('电路：' + (LEVELS[G.level].circuit || ''), 40, 70);
 
   // 烧板次数（代价机制）
   const leftBurns = Math.max(0, G.maxBurns - G.burns);
   ctx.fillStyle = leftBurns > 1 ? 'rgba(159,179,200,.75)' : '#ff9f6b';
-  ctx.font = '13px ' + FONT;
+  ctx.font = fs(13);
   ctx.fillText('烧板 ' + G.burns + ' / ' + G.maxBurns + '（超限废板）', 40, 90);
 
   // 用时（向上计时，不判负）
@@ -1941,7 +2188,7 @@ function drawHUD() {
   ctx.font = 'bold 34px ' + FONT;
   ctx.fillText(fmtTime(G.elapsed), W / 2, 52);
   ctx.fillStyle = 'rgba(159,179,200,.6)';
-  ctx.font = '12px ' + FONT;
+  ctx.font = fs(12);
   ctx.fillText('用时 · 目标 ' + fmtTime(G.timeTarget), W / 2, 70);
 
   ctx.textAlign = 'right';
@@ -1954,15 +2201,61 @@ function drawHUD() {
     ctx.fillText('连击 x' + G.combo, W - 40, 72);
   }
 
-  // 翻转按钮（右上角，焊接时禁用）
-  const showBack = Math.cos(G.flipAngle) < 0;
-  drawBtn(W - 214, 86, 174, 38, showBack ? '翻回正面放元件' : '翻到背面焊引脚',
-    showBack ? '#FFD166' : '#2fd48f', () => toggleFlip());
+  drawCtrlPanel();
+}
 
-  // 手上元件可旋转（手机用按钮，键盘按 R）
-  if (G.picked) {
-    drawBtn(W - 214, 132, 174, 38, '旋转元件 (R)', '#6ec6ff', () => rotatePicked());
+/* 操作台按钮：主标题 + 一行小字说明，两行分开排，不会互相压住 */
+function drawPanelBtn(x, y, w, h, label, sub, color, enabled, cb) {
+  G.buttons.push({ x, y, w, h, cb });
+  const hover = enabled && G.mx >= x && G.mx <= x + w && G.my >= y && G.my <= y + h;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.45)';
+  ctx.shadowBlur = hover ? 18 : 8;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = enabled ? (hover ? lighten(color, 24) : color) : 'rgba(38,52,62,.9)';
+  roundRect(x, y, w, h, 13); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = enabled ? 'rgba(255,255,255,.2)' : 'rgba(120,150,170,.14)';
+  ctx.lineWidth = 1;
+  roundRect(x, y, w, h, 13); ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = enabled ? '#04120d' : 'rgba(150,175,190,.55)';
+  ctx.font = 'bold 21px ' + FONT;
+  ctx.fillText(label, x + w / 2, y + h / 2 - 2);
+  if (sub) {
+    ctx.fillStyle = enabled ? 'rgba(4,24,16,.62)' : 'rgba(150,175,190,.4)';
+    ctx.font = '11px ' + FONT;
+    ctx.fillText(sub, x + w / 2, y + h / 2 + 19);
   }
+}
+
+/* 右侧操作台：没有键盘也能完成翻面 / 旋转 / 放回（手机上全靠这三颗按钮） */
+function drawCtrlPanel() {
+  const x = 1052, w = 208;
+  const showBack = Math.cos(G.flipAngle) < 0;
+  const canRot = !!G.picked;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(159,179,200,.45)';
+  ctx.font = 'bold 12px ' + FONT;
+  ctx.fillText('操 作 台', x + 2, 146);
+
+  drawPanelBtn(x, 158, w, 74, showBack ? '翻回正面' : '翻到背面',
+    showBack ? '放元件用' : '焊引脚用', showBack ? '#FFD166' : '#2fd48f', true, () => toggleFlip());
+
+  drawPanelBtn(x, 242, w, 74, '旋转 180°',
+    canRot ? '1 脚对准丝印' : '先拿起元件', '#6ec6ff', canRot,
+    () => { if (canRot) rotatePicked(); else { G.msg = '先在托盘点一个元件拿起来'; G.msgT = 1.6; } });
+
+  drawPanelBtn(x, 326, w, 58, '放回托盘', canRot ? '' : '空手', '#8fa6b8', canRot,
+    () => { if (G.picked) { G.picked = null; G.msg = '已放回托盘'; G.msgT = 1.1; } });
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(159,179,200,.38)';
+  ctx.font = '11px ' + FONT;
+  ctx.fillText('键盘 F 翻面 / R 旋转', x + 2, 408);
+  ctx.fillText('烙铁按住焊盘加热，绿区松手', x + 2, 426);
 }
 
 function drawHeatBar() {
@@ -2039,7 +2332,7 @@ function drawMsg() {
   if (G.msgT <= 0 || G.soldering) return;
   ctx.globalAlpha = clamp(G.msgT * 1.6, 0, 1);
   ctx.fillStyle = '#FFD166';
-  ctx.font = '18px ' + FONT;
+  ctx.font = fs(18);
   ctx.textAlign = 'center';
   ctx.fillText(G.msg, W / 2, 138);
   ctx.globalAlpha = 1;
@@ -2084,7 +2377,7 @@ function drawMenu() {
 
   ctx.fillStyle = '#9fb3c8';
   ctx.font = '19px ' + FONT;
-  ctx.fillText('PCB 焊接模拟 · 20 块真实电路 · 手稳者胜', W / 2, 214);
+  ctx.fillText('废土维修线 5 单 · 软件市场经营 · 20 块真实电路焊接', W / 2, 214);
 
   ctx.fillStyle = 'rgba(20,30,40,.75)';
   roundRect(W / 2 - 360, 250, 720, 232, 18); ctx.fill();
@@ -2094,7 +2387,7 @@ function drawMenu() {
 
   const lines = [
     ['①', '每关是一套真实电路，元件标有位号、参数与作用'],
-    ['②', '在正面按位号把元件放到对应虚线位置，R 键旋转'],
+    ['②', '在正面按位号把元件放到对应虚线位置，' + (IS_TOUCH ? '点右侧按钮旋转' : 'R 键旋转')],
     ['③', '极性元件让 1 脚对准丝印标记，装反了通电不工作'],
     ['④', '翻到背面，同网络焊盘已用蓝线连通，逐脚焊'],
     ['⑤', '绿色区间松手最完美：全部 ≥90 分才拿三星'],
@@ -2111,13 +2404,15 @@ function drawMenu() {
     ctx.fillText(ln[1], W / 2 - 290, y);
   });
 
-  const bw = 208, gap = 18, by = 508;
-  const bx0 = W / 2 - (bw * 3 + gap * 2) / 2;
+  const bw = 176, gap = 14, by = 508;
+  const bx0 = W / 2 - (bw * 5 + gap * 4) / 2;
   drawBtn(bx0, by, bw, 66, '开 始 新 档', '#16c79a', () => { G.total = 0; startLevel(0); });
   const hasSave = SAVE.unlocked > 0 || Object.keys(SAVE.best).length > 0;
   drawBtn(bx0 + bw + gap, by, bw, 66, '继 续 游 戏', hasSave ? '#6ec6ff' : '#2c3e50',
     () => { G.total = SAVE.total || 0; startLevel(SAVE.unlocked | 0); });
   drawBtn(bx0 + (bw + gap) * 2, by, bw, 66, '选 择 关 卡', '#6ec6ff', () => { G.scene = 'levelselect'; });
+  drawBtn(bx0 + (bw + gap) * 3, by, bw, 66, '维 修 接 单', '#ffb000', () => { G.scene = 'workbench'; G.buttons = []; });
+  drawBtn(bx0 + (bw + gap) * 4, by, bw, 66, '软 件 市 场', '#d8a03a', () => { G.scene = 'shop'; G.buttons = []; });
 
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(159,179,200,.5)';
@@ -2125,11 +2420,11 @@ function drawMenu() {
   ctx.fillText('键盘：F 翻面 · R 旋转元件 · 空格按住加热、松开焊接 · ESC 放回元件', W / 2, 606);
   ctx.fillStyle = 'rgba(159,179,200,.38)';
   ctx.font = '13px ' + FONT;
-  ctx.fillText('手机：点右上角按钮翻面，长按焊盘加热、松手完成焊接，点「旋转元件」转 180°', W / 2, 630);
+  ctx.fillText('手机：右侧「操作台」翻面 / 旋转 180° / 放回，长按焊盘加热、绿区松手完成焊接', W / 2, 630);
   ctx.fillStyle = 'rgba(255,209,102,.45)';
   ctx.font = '13px ' + FONT;
   ctx.fillText('存档：已解锁 ' + (SAVE.unlocked + 1) + ' / ' + LEVELS.length + ' 关 · 累计 ' +
-    totalStars() + ' 星 · 历史总分 ' + (SAVE.total || 0), W / 2, 658);
+    totalStars() + ' 星 · 现金 ' + cashText(cash()) + ' · 已结单 ' + ordersDone() + '/' + ORDERS.length, W / 2, 658);
 }
 
 function drawLevelSelect() {
@@ -2423,7 +2718,7 @@ function reworkLevel() {
   G.picked = null;
   G.polarityOK = true;
   G.buttons = [];
-  G.msg = '装反的元件已拆下退锡，重新放上去（R 键旋转）';
+  G.msg = '装反的元件已拆下退锡，重新放上去（' + (IS_TOUCH ? '点「旋转 180°」' : 'R 键') + '旋转）';
   G.msgT = 3;
   tone(300, 0.16, 'square', 0.06);
 }
@@ -2523,6 +2818,11 @@ function drawResult() {
   ctx.font = '12px ' + FONT;
   ctx.fillText('本关最高分 ' + bestOf(G.level).score + ' · 最高 ' + bestOf(G.level).stars + ' 星' +
     (stars === 3 ? ' · 已解锁「焊王」评价' : ' · 全部引脚 ≥90 分可拿三星'), W / 2, 668);
+  if (ok && G.resultCash) {
+    ctx.fillStyle = 'rgba(255,209,102,.7)';
+    ctx.font = 'bold 13px ' + FONT;
+    ctx.fillText('维修站收入 + ¥' + G.resultCash + '（可用于软件市场）', W / 2, 690);
+  }
 }
 
 function drawFinal() {
@@ -2563,7 +2863,7 @@ function drawFinal() {
 }
 
 /* ---------------- 剧情界面 ---------------- */
-function wrapText(text, maxW) {
+function wrapStory(text, maxW) {
   const out = [];
   let cur = '';
   for (const ch of text) {
@@ -2645,7 +2945,7 @@ function drawStory() {
     ctx.font = '21px ' + FONT;
     ctx.textAlign = 'left';
     ctx.fillStyle = '#e7f0f5';
-    const rows = wrapText(shown, bw - 80);
+    const rows = wrapStory(shown, bw - 80);
     rows.slice(0, 4).forEach((row, i) => ctx.fillText(row, bx + 40, by + 58 + i * 34));
   }
 
@@ -2668,6 +2968,1893 @@ function drawStory() {
 }
 
 /* ---------------- 主渲染 ---------------- */
+/* ============================================================
+   阶段 A · 废土维修线：接单台 / 诊断台 / 结算
+   —— 诊断是「动脑找病」，焊接是「动手治病」；旧的 20 关焊接一行没动
+   ============================================================ */
+const MONO = 'ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace';
+function mf(size, bold) {
+  // 维修线全是 12px 级的终端字，手机上（0.54 缩放）必须放大一档才看得清
+  const n = UI_SMALL ? Math.round(size * 1.35) : size;
+  return (bold ? 'bold ' : '') + n + 'px ' + MONO;
+}
+
+/* 对地阻值与标称电压：按真实显卡的实测数量级写，不用假数字 */
+const RAILS = {
+  '12V':     { name: '12V',      r: 2e6,    v: 12   },
+  '12V_EXT': { name: '12V 外接',  r: 636e3,  v: 12   },
+  '5V':      { name: '5V',       r: 10.5e3, v: 5    },
+  '3V3':     { name: '3.3V',     r: 95e3,   v: 3.3  },
+  '1V8':     { name: '1.8V',     r: 4.1e3,  v: 1.8  },
+  'PEX':     { name: 'PEX',      r: 15,     v: 1.0  },
+  'VCORE':   { name: 'VCore',    r: 0.8,    v: 0.9  },
+  'VMEM':    { name: 'VMem',     r: 27,     v: 1.35 }
+};
+
+/* 测试点在板子上的位置（板面坐标，见 drawRepairBoard） */
+const TP_POS = {
+  '12V_EXT': { x: 604, y: 128 },
+  '12V':     { x: 548, y: 168 },
+  '5V':      { x: 486, y: 214 },
+  '3V3':     { x: 424, y: 132 },
+  '1V8':     { x: 300, y: 128 },
+  'PEX':     { x: 132, y: 430 },
+  'VCORE':   { x: 318, y: 300 },
+  'VMEM':    { x: 470, y: 348 },
+  'Q3':      { x: 524, y: 250 }
+};
+
+/* ============================================================
+   经营玩法 · 软件市场
+   维修站赚的现金只能买软件/工具，而软件又是「下一张单」的入场券：
+   赚钱 → 买软件 → 解锁更难的单 → 赚更多 → 推主线。
+   ============================================================ */
+const SOFT = [
+  {
+    id: 'gpuz', name: 'GPU-Z 离线授权', tag: '诊断软件', price: 150,
+    desc: '读得到每条供电轨的链路状态，诊断台直接给出标称值对照。',
+    perk: '诊断台显示「标称值」对照',
+    where: '诊断台 · 点测点，读数下面多一行标称值',
+    unlock: 'A-02'
+  },
+  {
+    id: 'esr', name: 'ESR / 元件测试夹', tag: '工具', price: 260,
+    desc: '能夹住 MOS 量 D-S 通断，拆机件是好是坏一测就知道。',
+    perk: 'Q3 元件测点直读（拆机件靠它分辨）',
+    where: '诊断台 · 点 Q3 测点，直接读 D-S 通断',
+    unlock: 'A-03'
+  },
+  {
+    id: 'dsview', name: 'DSView 示波器', tag: '软件', price: 380,
+    desc: '抓 12V 输入纹波，输入级击穿一眼认出，不用瞎上电。',
+    perk: '上电后显示输入纹波',
+    where: '诊断台 · 上电后右下角看输入纹波',
+    unlock: 'A-04'
+  },
+  {
+    id: 'mats', name: 'MATS 显存测试', tag: '软件', price: 520,
+    desc: '定位到具体显存颗粒，花屏单才敢接。',
+    perk: '诊断台标出故障显存颗粒',
+    where: '诊断台 · 板面上直接标出坏颗粒 D1…D4',
+    unlock: 'A-05'
+  },
+  {
+    id: 'hotair', name: '热风台温控固件', tag: '固件', price: 480,
+    desc: '温度曲线更稳，换件时绿区更宽 —— 手抖也能焊上。',
+    perk: '换件绿区 ×1.6（可选）',
+    where: '换件台 · 绿区变宽，手抖也能焊上',
+    unlock: ''
+  },
+  {
+    id: 'channel', name: '老崔的进货渠道', tag: '人脉', price: 620,
+    desc: '好件不再靠捡，每单现金 +40%。',
+    perk: '现金 +40%（可选）',
+    where: '结单自动生效 · 每单现金 +40%',
+    unlock: ''
+  }
+];
+const CORE_SOFT = ['gpuz', 'esr', 'dsview', 'mats'];
+
+/* 车票：主线真正要凑齐的物资。五张单只够大半，剩下的用现金在回收站补齐 —— 这就是钱的去处 */
+const TICKET = { can: 11, water: 8, cell: 6 };
+const RECYCLE = { can: 50, water: 60, cell: 80 };
+const TICKET_NAME = { can: '罐头', water: '净水', cell: '电池' };
+
+function hasSoft(id) { return !!(SAVE.soft && SAVE.soft[id]); }
+function softOf(id) { return SOFT.find(q => q.id === id); }
+function cash() { return SAVE.cash | 0; }
+function cashText(v) { return '¥ ' + (v | 0).toLocaleString('en-US'); }
+function coreBought() { return CORE_SOFT.filter(hasSoft).length; }
+function ordersDone() {
+  return ORDERS.filter(o => (SAVE.rep || {})[o.id] === 'ok').length;
+}
+function mainReady() { return coreBought() === CORE_SOFT.length && ordersDone() === ORDERS.length; }
+function cashRate() { return hasSoft('channel') ? 1.4 : 1; }
+function softCount() { return Object.keys(SAVE.soft || {}).filter(k => SAVE.soft[k]).length; }
+
+/* ---------------- 车票物资：现金的另一个去处 ---------------- */
+function ticketInv() { return SAVE.inv || (SAVE.inv = { can: 0, water: 0, cell: 0 }); }
+function ticketShort() {
+  const inv = ticketInv(), s = { can: 0, water: 0, cell: 0 };
+  for (const k in s) s[k] = Math.max(0, TICKET[k] - inv[k]);
+  return s;
+}
+function ticketMissing() { const s = ticketShort(); return s.can + s.water + s.cell; }
+function ticketReady() { return ticketMissing() === 0; }
+function recycleCost() {
+  const s = ticketShort();
+  return s.can * RECYCLE.can + s.water * RECYCLE.water + s.cell * RECYCLE.cell;
+}
+/* 现金换物资：返回实际买到几件 */
+function buySupply(k, n) {
+  const inv = ticketInv();
+  const want = Math.min(n, Math.max(0, TICKET[k] - inv[k]));
+  if (want <= 0) return 0;
+  const afford = Math.min(want, Math.floor(cash() / RECYCLE[k]));
+  if (afford <= 0) { tone(160, 0.14, 'sawtooth', 0.05); return 0; }
+  SAVE.cash = cash() - afford * RECYCLE[k];
+  inv[k] += afford;
+  writeSave();
+  tone(600, 0.07, 'triangle', 0.05, 140);
+  return afford;
+}
+
+function buySoft(id) {
+  const q = softOf(id);
+  if (!q || hasSoft(id)) return false;
+  if (cash() < q.price) { tone(160, 0.14, 'sawtooth', 0.05); return false; }
+  SAVE.cash = cash() - q.price;
+  SAVE.soft = SAVE.soft || {};
+  SAVE.soft[id] = true;
+  writeSave();
+  tone(720, 0.12, 'triangle', 0.06, 180);
+  G.softFx = { t: 0, dur: 2.6, q };     // 能力激活动画：让玩家看见「这钱花得值」
+  return true;
+}
+
+const ORDERS = [
+  {
+    id: 'A-01', client: '老崔', from: '水站', card: 'GTX 970 4G',
+    symptom: '风扇狂转，屏幕全黑，板子有股糊味',
+    fault: 'short', rail: 'VCORE',
+    cash: 260, need: '',
+    pay: { can: 2, water: 1, cell: 0 },
+    opts: [
+      'VCore 供电 MOS 开路：阻值正常但上电 0V',
+      'VCore 对地短路：阻值掉到 0.03Ω，负载侧击穿',
+      '12V 外接接触不良：8pin 没插到底',
+      '显存颗粒虚焊：需要重新植球'
+    ],
+    ok: 1,
+    note: 'VCore 轨对地只有 0.03Ω（正常 0.8Ω），负载击穿，不能再上电。'
+  },
+  {
+    id: 'A-02', client: '阿岚', from: '电池贩子', card: 'RX 580 8G',
+    symptom: '风扇转、灯亮，显示器始终无信号',
+    fault: 'mos', rail: 'PEX',
+    cash: 320, need: 'gpuz',
+    pay: { can: 1, water: 2, cell: 1 },
+    opts: [
+      'PEX 轨对地短路：阻值接近 0Ω',
+      'PCIe 金手指氧化：擦一擦就好',
+      'PEX 供电 MOS 击穿开路：该轨上电 0V',
+      'BIOS 芯片损坏：需要重刷'
+    ],
+    ok: 2,
+    note: 'PEX 轨上电 0V、对地 15Ω 正常、Q3 的 D-S 开路 —— MOS 没导通。'
+  },
+  {
+    id: 'A-03', client: '小满', from: '拾荒队', card: 'GTX 1060 6G',
+    symptom: '自己从废料堆换了个 Q3，装上去还是不开机',
+    fault: 'salvage', rail: '5V',
+    cash: 400, need: 'esr',
+    pay: { can: 3, water: 1, cell: 0 },
+    opts: [
+      '5V 轨对地短路：负载击穿',
+      '12V 输入保险丝熔断',
+      '主控供电芯片虚焊',
+      '换上的拆机 MOS 是坏的：D-S 只有 0.18Ω'
+    ],
+    ok: 3,
+    note: '5V 轨上电 0V、对地 10.5kΩ 正常，但换上那颗 Q3 的 D-S 只有 0.18Ω —— 拆机件本身就是坏的。'
+  },
+  {
+    id: 'A-04', client: '铁皮', from: '矿场', card: 'P106-100',
+    symptom: '一插 8pin 电源，台面电源立刻保护跳闸',
+    fault: 'short', rail: '12V_EXT',
+    cash: 520, need: 'dsview',
+    pay: { can: 2, water: 0, cell: 2 },
+    opts: [
+      '12V 外接接触不良：插座松动',
+      '12V 外接对地短路：阻值 0.03Ω，输入端击穿',
+      'VCore 供电 MOS 开路',
+      '显存供电电感虚焊'
+    ],
+    ok: 1,
+    note: '12V 外接对地 0.03Ω（正常 636kΩ），输入端已经击穿，上电必跳闸。'
+  },
+  {
+    id: 'A-05', client: '灰狗', from: '诊所', card: 'RTX 2060 6G',
+    symptom: '花屏两秒后黑屏，之后再也点不亮',
+    fault: 'mos', rail: 'VMEM',
+    cash: 640, need: 'mats',
+    pay: { can: 1, water: 2, cell: 2 },
+    opts: [
+      'VMem 轨对地短路：阻值接近 0Ω',
+      'GPU 核心虚焊：需要重新植球',
+      '显示器线材老化',
+      'VMem 供电 MOS 击穿开路：该轨上电 0V'
+    ],
+    ok: 3,
+    note: 'VMem 轨上电 0V、对地 27Ω 正常、Q3 的 D-S 开路 —— 显存供电 MOS 没导通。'
+  }
+];
+
+const REP = {
+  idx: 0,
+  order: null,
+  pts: null,
+  mode: 'ohm',        // ohm | volt
+  powered: false,
+  tripped: false,
+  burns: 0,
+  score: 0,
+  probe: null,
+  reading: null,
+  log: [],
+  choice: -1,
+  verdict: null,      // {ok, note}
+  settled: false,     // 是否已经发过报酬（防止重复结算）
+  cashGain: 0,        // 本次结单拿到多少现金
+  reworkDone: false,  // 换件台是否焊好
+  doneT: 0,           // 点亮动画计时
+  rw: { picked: -1, heat: 0, heating: false, done: false, msg: '', msgT: 0, fails: 0 },
+  note: '', noteT: 0     // 接单台顶部的一次性提示（软件门槛等）
+};
+
+/* ---------------- 维修线：工具 ---------------- */
+function repLog(s) {
+  REP.log.unshift(s);
+  if (REP.log.length > 6) REP.log.pop();
+}
+
+function ohmText(v) {
+  if (v === 'OL') return { num: 'O.L', unit: '' };
+  if (v >= 1e6) return { num: (v / 1e6).toFixed(2), unit: 'MΩ' };
+  if (v >= 1e3) return { num: (v / 1e3).toFixed(2), unit: 'kΩ' };
+  if (v >= 1) return { num: v.toFixed(2), unit: 'Ω' };
+  return { num: v.toFixed(3), unit: 'Ω' };
+}
+function jitter(v) { return v * (1 + rand(-0.02, 0.02)); }   // 真实表也有 ±2% 漂移
+
+/* 每单的测试点读数：故障只改它该改的那一项，其余保持真实标称值 */
+function buildPoints(o) {
+  const pts = {};
+  for (const k in RAILS) {
+    let r = RAILS[k].r, v = RAILS[k].v;
+    if (o.rail === k) {
+      if (o.fault === 'short') r = 0.03;
+      if (o.fault === 'mos') v = 0;
+      if (o.fault === 'salvage') v = 0;
+    }
+    pts[k] = { r: r, v: v };
+  }
+  pts.Q3 = { r: o.fault === 'salvage' ? 0.18 : 'OL', v: null };
+  return pts;
+}
+
+function openOrder(i) {
+  const ord = ORDERS[i];
+  if (ord.need && !hasSoft(ord.need)) {
+    const q = softOf(ord.need);
+    REP.idx = i;
+    REP.note = '接 ' + ord.id + ' 要先买「' + q.name + '」' + cashText(q.price) + '，钱不够就先复修旧单';
+    REP.noteT = 4;
+    G.scene = 'workbench';
+    G.buttons = [];
+    tone(160, 0.16, 'sawtooth', 0.05);
+    return;
+  }
+  REP.idx = i;
+  REP.order = ORDERS[i];
+  REP.settled = false;
+  REP.cashGain = 0;
+  REP.reworkDone = false;
+  REP.doneT = 0;
+  REP.rw = { picked: -1, heat: 0, heating: false, done: false, msg: '', msgT: 0, fails: 0 };
+  REP.pts = buildPoints(ORDERS[i]);
+  REP.mode = 'ohm';
+  REP.powered = false;
+  REP.tripped = false;
+  REP.burns = 0;
+  REP.probe = null;
+  REP.reading = null;
+  REP.choice = -1;
+  REP.log = [];
+  repLog('[接单] ' + REP.order.id + ' ' + REP.order.card + ' · ' + REP.order.client);
+  repLog('[提示] 先测对地阻值，再上电测电压');
+  G.scene = 'diagnose';
+  G.buttons = [];
+  tone(420, 0.08, 'square', 0.05);
+}
+
+function measureAt(key) {
+  const p = REP.pts[key];
+  REP.probe = key;
+  if (!p) return;
+  if (key === 'Q3' && !hasSoft('esr')) {
+    REP.reading = null;
+    repLog('[!] 表笔夹不住 MOS —— 需要「ESR / 元件测试夹」');
+    tone(180, 0.1, 'square', 0.04);
+    return;
+  }
+  if (REP.mode === 'ohm') {
+    const t = ohmText(p.r === 'OL' ? 'OL' : jitter(p.r));
+    REP.reading = { num: t.num, unit: t.unit, mode: 'Ω' };
+    repLog('[Ω] ' + (key === 'Q3' ? 'Q3 D-S' : RAILS[key].name) + ' → ' + t.num + t.unit);
+    tone(680, 0.03, 'square', 0.03);
+  } else {
+    if (!REP.powered) {
+      REP.reading = { num: '----', unit: '', mode: 'V' };
+      repLog('[V] 未上电，先把电源打开');
+      tone(220, 0.06, 'square', 0.03);
+      return;
+    }
+    if (p.v === null) {
+      REP.reading = { num: '----', unit: '', mode: 'V' };
+      repLog('[V] 这个点没有电压可测');
+      return;
+    }
+    const v = jitter(p.v);
+    REP.reading = { num: v.toFixed(2), unit: 'V', mode: 'V' };
+    repLog('[V] ' + (key === 'Q3' ? 'Q3' : RAILS[key].name) + ' → ' + v.toFixed(2) + 'V');
+    tone(760, 0.03, 'square', 0.03);
+  }
+}
+
+function powerToggle() {
+  if (REP.powered) {
+    REP.powered = false;
+    repLog('[电源] 已断电');
+    tone(260, 0.05, 'square', 0.04);
+    return;
+  }
+  if (REP.tripped) {
+    repLog('[电源] 保护锁定，先按复位');
+    tone(180, 0.08, 'square', 0.05);
+    return;
+  }
+  if (REP.order.fault === 'short') {
+    REP.tripped = true;
+    REP.powered = false;
+    REP.burns++;
+    REP.score -= 150;
+    repLog('!! 电源保护动作：' + RAILS[REP.order.rail].name + ' 轨电流超限');
+    repLog('!! 烧板 -150 分（第 ' + REP.burns + ' 次）');
+    REP.reading = { num: 'TRIP', unit: '', mode: '!' };
+    G.shake = 0.5;
+    tone(90, 0.5, 'sawtooth', 0.09, -40);
+    if (REP.burns >= 3) {
+      REP.verdict = { ok: false, note: '这块板已经烧废了，客户不会再给第二次机会。' };
+      G.scene = 'diagresult';
+      G.buttons = [];
+    }
+    return;
+  }
+  REP.powered = true;
+  repLog('[电源] 上电 OK，可以测电压了');
+  tone(520, 0.08, 'triangle', 0.05);
+}
+
+function resetProt() {
+  REP.tripped = false;
+  REP.powered = false;
+  REP.reading = null;
+  repLog('[复位] 保护已复位');
+  tone(300, 0.06, 'square', 0.04);
+}
+
+function submitDiag() {
+  if (REP.choice < 0) {
+    repLog('[!] 先选一条诊断结论');
+    tone(180, 0.1, 'square', 0.05);
+    return;
+  }
+  const o = REP.order;
+  const ok = REP.choice === o.ok;
+  REP.verdict = { ok: ok, note: o.note };
+  REP.settled = false;
+  REP.cashGain = 0;
+
+  if (ok) {
+    // 诊断对了只是「知道哪儿坏了」；真正拿钱要亲手把 Q3 换掉、把卡点亮
+    REP.reworkDone = false;
+    initRework();
+    G.scene = 'rework';
+    G.buttons = [];
+    tone(660, 0.18, 'triangle', 0.06, 160);
+  } else {
+    SAVE.rep = SAVE.rep || {};
+    if (!SAVE.rep[o.id]) SAVE.rep[o.id] = 'fail';
+    writeSave();
+    tone(200, 0.3, 'sawtooth', 0.06, -80);
+    G.scene = 'diagresult';
+    G.buttons = [];
+  }
+}
+
+/* 结单发钱：点亮完成时调用，只发一次（REP.settled 兜底，防止重复加物资） */
+function settleOrder() {
+  const o = REP.order;
+  if (!o) return 0;
+  if (REP.settled) return REP.cashGain;
+  REP.settled = true;
+
+  const first = (SAVE.rep || {})[o.id] !== 'ok';      // 复修只给 40% 现金，不再发物资
+  const rate = first ? 1 : 0.4;
+  const gain = Math.round(o.cash * rate * cashRate());
+  SAVE.cash = cash() + gain;
+  REP.cashGain = gain;
+  REP.score += first ? 300 : 80;
+
+  if (first) {
+    const inv = SAVE.inv || (SAVE.inv = { can: 0, water: 0, cell: 0 });
+    inv.can += o.pay.can; inv.water += o.pay.water; inv.cell += o.pay.cell;
+  }
+  SAVE.rep = SAVE.rep || {};
+  SAVE.rep[o.id] = 'ok';
+  writeSave();
+  return gain;
+}
+
+/* ---------------- 换件台：一颗 MOS，一个焊点 ---------------- */
+const RW_TRAY = [
+  { x: 690, y: 232, w: 172, h: 142, kind: 'mos',   name: 'N 沟道场管', spec: 'TO-252 · 30V/60A' },
+  { x: 874, y: 232, w: 172, h: 142, kind: 'cap',   name: '固态电容',   spec: '470µF / 16V' },
+  { x: 1058, y: 232, w: 172, h: 142, kind: 'res',  name: '贴片电阻',   spec: '10kΩ 0805' }
+];
+
+function initRework() {
+  REP.rw = { picked: -1, heat: 0, heating: false, done: false, msg: '', msgT: 0, fails: 0, anim: null };
+  repLog('[换件] 拿起 Q3 → 对准焊盘 → 按住加热，绿区松手');
+  tone(520, 0.08, 'square', 0.04);
+}
+
+/* 换件绿区：默认和主玩法同一套手感，买了热风台固件就放宽 */
+function rwZone() {
+  return hasSoft('hotair') ? { lo: 46, hi: 86, perfect: 66 } : { lo: 55, hi: 80, perfect: 69 };
+}
+
+function rwTaskText() {
+  const o = REP.order;
+  if (!o) return '';
+  if (o.fault === 'salvage') return '拆机件本身是坏的 —— 这次换一颗全新的 Q3';
+  if (o.fault === 'mos') return '供电 MOS 没导通（D-S 开路）—— 换掉 Q3';
+  if (o.rail === '12V_EXT') return '输入端 MOS 击穿 —— 换掉 Q3';
+  return '负载侧击穿，VCore 被拉到地 —— 换掉 Q3';
+}
+
+function reworkDown(p) {
+  const RW = REP.rw;
+  if (!RW || RW.done) return;
+  for (let i = 0; i < RW_TRAY.length; i++) {
+    const b = RW_TRAY[i];
+    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+      RW.picked = i;
+      RW.msg = b.kind === 'mos' ? '拿好了，对准 Q3 焊盘按住加热' : ('这是' + b.name + '，先别急，Q3 位置是场管');
+      RW.msgT = 2;
+      tone(620, 0.05, 'triangle', 0.05);
+      return;
+    }
+  }
+  if (dist(p.x, p.y, TP_POS.Q3.x, TP_POS.Q3.y) > 52) return;
+  if (RW.picked < 0) { RW.msg = '先从右边托盘拿起一颗场管'; RW.msgT = 1.8; tone(200, 0.1, 'square', 0.04); return; }
+  if (RW_TRAY[RW.picked].kind !== 'mos') {
+    RW.msg = '这个位置是场管（MOS），不是' + RW_TRAY[RW.picked].name;
+    RW.msgT = 2;
+    tone(160, 0.14, 'sawtooth', 0.05);
+    return;
+  }
+  RW.heating = true;
+  RW.heat = 0;
+  startHiss();
+  tone(190, 0.05, 'square', 0.03);
+}
+
+function finishRework() {
+  const RW = REP.rw;
+  if (!RW || !RW.heating) return;
+  RW.heating = false;
+  stopHiss();
+  const z = rwZone();
+  const h = RW.heat;
+
+  if (h < z.lo) {
+    RW.heat = 0;
+    RW.msg = '温度不够，锡没化开 —— 再按住久一点';
+    RW.msgT = 2;
+    repLog('[!] 虚焊：热量不足，重来');
+    tone(180, 0.14, 'sawtooth', 0.05);
+    return;
+  }
+  if (h > z.hi) {
+    RW.heat = 0;
+    RW.fails++;
+    REP.burns++;
+    REP.score -= 150;
+    RW.msg = '温度过高，焊盘烫伤（第 ' + REP.burns + ' 次）';
+    RW.msgT = 2.4;
+    repLog('!! 过热烧板 -150 分（第 ' + REP.burns + ' 次）');
+    G.shake = 0.4;
+    tone(120, 0.3, 'sawtooth', 0.08, -50);
+    if (REP.burns >= 3) {
+      REP.verdict = { ok: false, note: '换件时把焊盘烫穿了，这块板彻底废了。' };
+      G.scene = 'diagresult';
+      G.buttons = [];
+    }
+    return;
+  }
+
+  // 成功：热度越贴近完美点，焊点越漂亮
+  const q = Math.round(100 - Math.abs(h - z.perfect) * 1.6);
+  RW.done = true;
+  REP.reworkDone = true;
+  REP.doneT = 0;
+  repLog('[换件] Q3 焊上，焊点 ' + q + ' 分');
+  tone(880, 0.22, 'triangle', 0.09, 260);
+  // 不立刻跳转：先放约 1.1 秒「落下 → 锡光 → 焊点转亮」动画，放完再进点亮页
+  RW.anim = { t: 0, dur: 1.1, fromX: G.mx, fromY: G.my - 26, sparked: false, q: q };
+  G.buttons = [];
+}
+
+/* ---------------- 维修线：画法（CRT 绿磷光） ---------------- */
+function crtBackdrop() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#050d09');
+  g.addColorStop(1, '#020604');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(70,230,150,.045)'; ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+  const t = performance.now() / 1000;
+  for (let y = 0; y < H; y += 3) { ctx.fillStyle = 'rgba(0,0,0,.14)'; ctx.fillRect(0, y, W, 1); }
+  const band = ((t * 70) % (H + 240)) - 120;
+  const bg = ctx.createLinearGradient(0, band, 0, band + 140);
+  bg.addColorStop(0, 'rgba(120,255,190,0)');
+  bg.addColorStop(.5, 'rgba(120,255,190,.05)');
+  bg.addColorStop(1, 'rgba(120,255,190,0)');
+  ctx.fillStyle = bg; ctx.fillRect(0, band, W, 140);
+
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.32, W / 2, H / 2, H * 1.0);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,.6)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+}
+
+function crtPanel(x, y, w, h, title, accent) {
+  const ac = accent || 'rgba(90,230,160,.3)';
+  ctx.fillStyle = 'rgba(6,18,12,.82)';
+  roundRect(x, y, w, h, 8); ctx.fill();
+  ctx.strokeStyle = ac; ctx.lineWidth = 1;
+  roundRect(x, y, w, h, 8); ctx.stroke();
+  // 四角刻线
+  ctx.strokeStyle = accent || 'rgba(120,255,190,.55)'; ctx.lineWidth = 2;
+  const c = 10;
+  [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]].forEach(([px, py, sx, sy]) => {
+    ctx.beginPath();
+    ctx.moveTo(px + sx * c, py); ctx.lineTo(px, py); ctx.lineTo(px, py + sy * c);
+    ctx.stroke();
+  });
+  if (title) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = accent || 'rgba(120,255,190,.8)';
+    ctx.font = mf(12, true);
+    ctx.fillText(title, x + 14, y + 22);
+  }
+}
+
+function crtBtn(x, y, w, h, label, color, cb, small) {
+  G.buttons.push({ x, y, w, h, cb });
+  const hover = G.mx >= x && G.mx <= x + w && G.my >= y && G.my <= y + h;
+  ctx.fillStyle = hover ? 'rgba(30,70,52,.95)' : 'rgba(12,32,24,.9)';
+  roundRect(x, y, w, h, 6); ctx.fill();
+  ctx.strokeStyle = color || 'rgba(120,255,190,.55)';
+  ctx.lineWidth = hover ? 2 : 1;
+  roundRect(x, y, w, h, 6); ctx.stroke();
+  ctx.fillStyle = color || '#8dffc4';
+  ctx.font = mf(small ? 13 : 16, true);
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x + w / 2, y + h / 2 + (small ? 5 : 6));
+}
+
+/* 卡按型号变样：只改色调 / 核心丝印 / 显存颗粒数量，测试点坐标一律不动 */
+const CARD_SKIN = {
+  'GTX 970 4G':  { core: 'GM204-200', body: '#0a2f22', mem: 4, tape: 'REPAIR' },
+  'RX 580 8G':   { core: 'POLARIS 20', body: '#2b1512', mem: 4, tape: 'REPAIR' },
+  'GTX 1060 6G': { core: 'GP106-400', body: '#0c2a26', mem: 3, tape: 'REPAIR' },
+  'P106-100':    { core: 'GP106 · 矿', body: '#1c2a20', mem: 3, tape: 'MINED' },
+  'RTX 2060 6G': { core: 'TU106-200', body: '#131f2b', mem: 3, tape: 'REPAIR' }
+};
+function skinOf() {
+  const c = REP.order && REP.order.card;
+  return CARD_SKIN[c] || { core: 'GP104-200', body: '#0a2f22', mem: 3, tape: 'REPAIR' };
+}
+
+/* 显卡 PCB：全部用 Canvas 画，不引外部图片 */
+function drawRepairBoard(x, y, w, h, t) {
+  const skin = skinOf();
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 26; ctx.shadowOffsetY = 8;
+  ctx.fillStyle = skin.body;
+  roundRect(x, y, w, h, 10); ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  roundRect(x, y, w, h, 10); ctx.clip();
+
+  // 走线纹理
+  ctx.strokeStyle = 'rgba(150,220,180,.07)'; ctx.lineWidth = 1;
+  for (let i = 0; i < 26; i++) {
+    const yy = y + 18 + i * 15;
+    ctx.beginPath();
+    ctx.moveTo(x + 10, yy);
+    ctx.lineTo(x + w * 0.35, yy);
+    ctx.lineTo(x + w * 0.45, yy + 10);
+    ctx.lineTo(x + w - 12, yy + 10);
+    ctx.stroke();
+  }
+  // 锈迹
+  ctx.fillStyle = 'rgba(140,86,44,.12)';
+  ctx.beginPath(); ctx.ellipse(x + 70, y + h - 40, 46, 26, .4, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x + w - 90, y + 40, 38, 22, -.3, 0, TAU); ctx.fill();
+
+  // GPU 核心
+  ctx.fillStyle = '#1b2a33';
+  roundRect(x + 200, y + 144, 160, 112, 6); ctx.fill();
+  ctx.strokeStyle = 'rgba(180,200,210,.35)'; ctx.lineWidth = 1;
+  roundRect(x + 200, y + 144, 160, 112, 6); ctx.stroke();
+  ctx.fillStyle = 'rgba(190,210,220,.5)';
+  ctx.font = mf(11, true); ctx.textAlign = 'center';
+  ctx.fillText(skin.core, x + 280, y + 176);
+
+  // 显存颗粒：4G/8G 卡 4 上 4 下，6G 卡 3 上 3 下
+  const memW = skin.mem === 4 ? 36 : 44;
+  const memStep = skin.mem === 4 ? 42 : 56;
+  for (let i = 0; i < skin.mem; i++) {
+    const mx = x + 196 + i * memStep;
+    ctx.fillStyle = '#141d22';
+    roundRect(mx, y + 96, memW, 32, 3); ctx.fill();
+    roundRect(mx, y + 272, memW, 32, 3); ctx.fill();
+    ctx.strokeStyle = 'rgba(160,190,200,.2)';
+    roundRect(mx, y + 96, memW, 32, 3); ctx.stroke();
+    roundRect(mx, y + 272, memW, 32, 3); ctx.stroke();
+    // 显存编号：买了 MATS 才看得见
+    if (hasSoft('mats')) {
+      ctx.fillStyle = 'rgba(120,255,190,.4)';
+      ctx.font = mf(9, true); ctx.textAlign = 'center';
+      ctx.fillText('D' + (i + 1), mx + memW / 2, y + 116);
+    }
+  }
+
+  // 供电电感排
+  for (let i = 0; i < 4; i++) {
+    const lx = x + 400 + i * 42;
+    ctx.fillStyle = '#2a2a2e';
+    roundRect(lx, y + 96, 30, 26, 3); ctx.fill();
+    ctx.strokeStyle = 'rgba(210,170,90,.35)';
+    roundRect(lx, y + 96, 30, 26, 3); ctx.stroke();
+  }
+
+  // 8pin 供电口
+  ctx.fillStyle = '#0d1418';
+  roundRect(x + 548, y + 30, 62, 44, 4); ctx.fill();
+  ctx.strokeStyle = 'rgba(210,170,90,.5)';
+  roundRect(x + 548, y + 30, 62, 44, 4); ctx.stroke();
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = 'rgba(210,170,90,.5)';
+    ctx.fillRect(x + 556 + i * 13, y + 40, 8, 24);
+  }
+
+  // PCIe 金手指
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = 'rgba(214,176,96,.55)';
+    ctx.fillRect(x + 40 + i * 12, y + h - 14, 7, 12);
+  }
+
+  // 胶带贴纸
+  ctx.save();
+  ctx.translate(x + 120, y + 60); ctx.rotate(-0.09);
+  ctx.fillStyle = 'rgba(220,200,150,.16)';
+  ctx.fillRect(-34, -11, 68, 22);
+  ctx.fillStyle = 'rgba(230,215,170,.5)';
+  ctx.font = mf(10, true); ctx.textAlign = 'center';
+  ctx.fillText(skin.tape, 0, 4);
+  ctx.restore();
+
+  ctx.restore();
+
+  // 板框
+  ctx.strokeStyle = 'rgba(140,230,180,.28)'; ctx.lineWidth = 2;
+  roundRect(x, y, w, h, 10); ctx.stroke();
+
+  // 测试点
+  const keys = Object.keys(TP_POS);
+  for (const k of keys) {
+    const q = TP_POS[k];
+    const on = REP.probe === k;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 4 + q.x / 60);
+    ctx.beginPath(); ctx.arc(q.x, q.y, on ? 11 : 8, 0, TAU);
+    ctx.fillStyle = on ? 'rgba(255,176,0,.28)' : 'rgba(210,170,90,.16)';
+    ctx.fill();
+    ctx.strokeStyle = on ? '#ffb000' : 'rgba(226,186,104,' + (0.5 + pulse * 0.3) + ')';
+    ctx.lineWidth = on ? 2.5 : 1.6;
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(q.x, q.y, 2.6, 0, TAU);
+    ctx.fillStyle = on ? '#ffd166' : 'rgba(226,186,104,.85)';
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.font = mf(10, true);
+    ctx.fillStyle = on ? '#ffd166' : 'rgba(200,235,215,.62)';
+    ctx.fillText(k === 'Q3' ? 'Q3' : RAILS[k].name, q.x, q.y - (k === 'Q3' ? 34 : 15));
+  }
+}
+
+/* ---------------- 场景：接单台（兼经营面板） ---------------- */
+function drawWorkbench() {
+  G.buttons = [];
+  crtBackdrop();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8dffc4';
+  ctx.font = mf(26, true);
+  ctx.fillText('废 土 维 修 站 · 接 单 台', 56, 46);
+  ctx.fillStyle = 'rgba(150,220,190,.5)';
+  ctx.font = mf(12);
+  ctx.fillText('// 云外面只剩旧硬件和会修旧硬件的人', 58, 68);
+
+  // 现金：经营玩法的唯一货币，只能买软件/工具
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = mf(22, true);
+  ctx.fillText(cashText(cash()), W - 56, 48);
+  const inv = SAVE.inv || { can: 0, water: 0, cell: 0 };
+  ctx.fillStyle = 'rgba(150,220,190,.45)';
+  ctx.font = mf(11);
+  ctx.fillText('积分 ' + (REP.score | 0) + ' · 罐头 ' + inv.can + ' 净水 ' + inv.water + ' 电池 ' + inv.cell, W - 56, 68);
+
+  drawMainStrip();
+
+  const doneCount = ordersDone();
+  for (let i = 0; i < ORDERS.length; i++) {
+    const o = ORDERS[i];
+    const y = 140 + i * 104;
+    const solved = (SAVE.rep || {})[o.id];
+    const locked = !!o.need && !hasSoft(o.need);
+    const x = 56, w = W - 112, h = 92;
+
+    ctx.fillStyle = solved === 'ok' ? 'rgba(10,40,26,.9)' : (locked ? 'rgba(8,14,12,.9)' : 'rgba(8,20,16,.9)');
+    roundRect(x, y, w, h, 8); ctx.fill();
+    ctx.strokeStyle = solved === 'ok' ? 'rgba(120,255,190,.4)' : (locked ? 'rgba(90,120,105,.16)' : 'rgba(90,200,150,.18)');
+    ctx.lineWidth = 1;
+    roundRect(x, y, w, h, 8); ctx.stroke();
+
+    const dim = locked ? 'rgba(150,170,160,.42)' : '#d8f5e6';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = locked ? 'rgba(255,176,0,.45)' : '#ffb000';
+    ctx.font = mf(12, true);
+    ctx.fillText(o.id, x + 20, y + 26);
+
+    ctx.fillStyle = dim;
+    ctx.font = mf(17, true);
+    ctx.fillText(o.card, x + 90, y + 27);
+
+    ctx.fillStyle = locked ? 'rgba(150,170,160,.35)' : 'rgba(160,220,195,.7)';
+    ctx.font = mf(12);
+    ctx.fillText(o.client + ' · ' + o.from, x + 250, y + 26);
+
+    ctx.fillStyle = locked ? 'rgba(150,170,160,.34)' : 'rgba(200,235,215,.75)';
+    ctx.font = mf(12.5);
+    ctx.fillText('故障：' + o.symptom, x + 90, y + 52);
+
+    ctx.fillStyle = locked ? 'rgba(255,176,0,.3)' : 'rgba(255,209,102,.85)';
+    ctx.font = mf(12);
+    ctx.fillText('报酬：' + cashText(Math.round(o.cash * cashRate())) +
+      '   +' + (o.pay.can ? '罐头×' + o.pay.can + ' ' : '') +
+      (o.pay.water ? '净水×' + o.pay.water + ' ' : '') +
+      (o.pay.cell ? '电池×' + o.pay.cell : ''), x + 90, y + 76);
+
+    if (locked) {
+      const q = softOf(o.need);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(255,176,0,.72)';
+      ctx.font = mf(11.5);
+      ctx.fillText('需先买「' + q.name + '」' + cashText(q.price), x + w - 24, y + 24);
+      crtBtn(x + w - 168, y + 44, 144, 36, '去 软 件 市 场', '#ffb000', () => {
+        G.scene = 'shop'; G.buttons = [];
+      }, true);
+    } else if (solved === 'ok') {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(120,255,190,.75)';
+      ctx.font = mf(13, true);
+      ctx.fillText('已 结 单 ✓', x + w - 190, y + 56);
+      crtBtn(x + w - 168, y + 28, 144, 36, '复 修 ¥' + Math.round(o.cash * 0.4 * cashRate()), 'rgba(120,255,190,.45)', () => openOrder(i), true);
+    } else {
+      crtBtn(x + w - 168, y + 28, 144, 40, solved === 'fail' ? '重新接单' : '接 单 →', '#8dffc4', () => openOrder(i));
+    }
+  }
+
+  ctx.textAlign = 'left';
+  if (REP.noteT > 0 && REP.note) {
+    ctx.fillStyle = '#ffb000';
+    ctx.font = mf(12, true);
+    ctx.fillText('⚠ ' + REP.note, 56, 690);
+  } else {
+    ctx.fillStyle = 'rgba(150,220,190,.35)';
+    ctx.font = mf(11);
+    ctx.fillText('已结单 ' + doneCount + ' / ' + ORDERS.length +
+      ' · 复修只给 40% 现金 · 诊断错了不扣物资，但拿不到报酬', 56, 690);
+  }
+
+  crtBtn(W - 380, 656, 150, 34, '软 件 市 场', '#ffb000', () => { G.scene = 'shop'; G.buttons = []; }, true);
+  crtBtn(W - 216, 656, 150, 34, '← 主菜单', 'rgba(120,255,190,.6)', () => { G.scene = 'menu'; G.buttons = []; }, true);
+
+  if (!SAVE.introSeen) drawIntroOverlay();
+}
+
+/* 主线 / 车票进度条 */
+function drawMainStrip() {
+  const x = 56, y = 84, w = W - 112, h = 46;
+  ctx.fillStyle = 'rgba(8,22,16,.85)';
+  roundRect(x, y, w, h, 8); ctx.fill();
+  ctx.strokeStyle = 'rgba(90,200,150,.2)'; ctx.lineWidth = 1;
+  roundRect(x, y, w, h, 8); ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(120,255,190,.7)';
+  ctx.font = mf(12, true);
+  ctx.fillText('主 线', x + 16, y + 29);
+
+  const total = CORE_SOFT.length + ORDERS.length;
+  let filled = 0;
+  for (let i = 0; i < CORE_SOFT.length; i++) {
+    const on = hasSoft(CORE_SOFT[i]);
+    if (on) filled++;
+    const sx = x + 66 + i * 26;
+    ctx.fillStyle = on ? '#8dffc4' : 'rgba(90,150,125,.22)';
+    roundRect(sx, y + 17, 20, 12, 3); ctx.fill();
+  }
+  for (let i = 0; i < ORDERS.length; i++) {
+    const on = (SAVE.rep || {})[ORDERS[i].id] === 'ok';
+    if (on) filled++;
+    const sx = x + 66 + (CORE_SOFT.length + i) * 26;
+    ctx.fillStyle = on ? '#ffd166' : 'rgba(120,140,110,.22)';
+    roundRect(sx, y + 17, 20, 12, 3); ctx.fill();
+  }
+
+  ctx.fillStyle = 'rgba(200,235,215,.6)';
+  ctx.font = mf(11.5);
+  ctx.fillText('诊断软件 ' + coreBought() + '/' + CORE_SOFT.length + ' · 结单 ' + ordersDone() + '/' + ORDERS.length +
+    ' · 进度 ' + filled + '/' + total, x + 66 + total * 26 + 14, y + 29);
+
+  if (mainReady() && !SAVE.ending && ticketReady()) {
+    crtBtn(x + w - 190, y + 7, 176, 32, '启 程 →', '#ffd166', () => {
+      G.scene = 'ending'; G.buttons = [];
+      tone(760, 0.3, 'triangle', 0.07, 200);
+    }, true);
+  } else if (mainReady() && !SAVE.ending) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255,176,0,.9)';
+    ctx.font = mf(11.5, true);
+    ctx.fillText('车票还差 ' + ticketMissing() + ' 件', x + w - 206, y + 29);
+    crtBtn(x + w - 190, y + 7, 176, 32, '去 市 场 补 齐', 'rgba(255,176,0,.8)', () => {
+      G.scene = 'shop'; G.buttons = [];
+    }, true);
+  } else {
+    const inv = ticketInv();
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255,176,0,.6)';
+    ctx.font = mf(11.5);
+    ctx.fillText('车票 罐头 ' + inv.can + '/' + TICKET.can + ' · 净水 ' + inv.water + '/' + TICKET.water +
+      ' · 电池 ' + inv.cell + '/' + TICKET.cell, x + w - 16, y + 29);
+  }
+}
+
+/* 出师过渡：只在第一次进维修站时弹一次，不接剧情系统 */
+function drawIntroOverlay() {
+  ctx.fillStyle = 'rgba(2,8,6,.86)';
+  ctx.fillRect(0, 0, W, H);
+  G.buttons = [];      // 遮罩下面那些接单按钮不能被点到
+  const px = 210, py = 190, pw = 860, ph = 330;
+  crtPanel(px, py, pw, ph, 'APPRENTICE  //  出师', 'rgba(255,176,0,.55)');
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = mf(30, true);
+  ctx.fillText('焊了 20 块练习板', W / 2, py + 96);
+  ctx.fillStyle = '#dff8ea';
+  ctx.font = mf(17);
+  ctx.fillText('老崔把第一张坏卡拍在桌上：', W / 2, py + 148);
+  ctx.fillStyle = '#8dffc4';
+  ctx.font = mf(22, true);
+  ctx.fillText('「该动真格了。」', W / 2, py + 186);
+  ctx.fillStyle = 'rgba(200,235,215,.6)';
+  ctx.font = mf(13);
+  ctx.fillText('诊断找病 → 换件治病 → 点亮收钱 → 买软件接更硬的单', W / 2, py + 228);
+  crtBtn(W / 2 - 110, py + ph - 78, 220, 46, '开 工 →', '#8dffc4', () => {
+    SAVE.introSeen = true; writeSave(); G.buttons = [];
+    tone(620, 0.14, 'triangle', 0.06, 120);
+  });
+}
+
+/* ---------------- 场景：软件市场（经营） ---------------- */
+/* 主线进度条：和接单台同一套数字，市场页顶部也能看到还差什么 */
+function drawShopProgress(x, y, w, h) {
+  ctx.fillStyle = 'rgba(8,22,16,.9)';
+  roundRect(x, y, w, h, 8); ctx.fill();
+  ctx.strokeStyle = 'rgba(90,200,150,.22)'; ctx.lineWidth = 1;
+  roundRect(x, y, w, h, 8); ctx.stroke();
+
+  const cy = y + h / 2;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(120,255,190,.7)';
+  ctx.font = mf(11.5, true);
+  ctx.fillText('主 线', x + 14, cy + 4);
+
+  let sx = x + 58;
+  for (let i = 0; i < CORE_SOFT.length; i++) {
+    ctx.fillStyle = hasSoft(CORE_SOFT[i]) ? '#8dffc4' : 'rgba(90,150,125,.22)';
+    roundRect(sx + i * 24, cy - 6, 18, 12, 3); ctx.fill();
+  }
+  sx += CORE_SOFT.length * 24 + 10;
+  for (let i = 0; i < ORDERS.length; i++) {
+    ctx.fillStyle = (SAVE.rep || {})[ORDERS[i].id] === 'ok' ? '#ffd166' : 'rgba(120,140,110,.22)';
+    roundRect(sx + i * 24, cy - 6, 18, 12, 3); ctx.fill();
+  }
+  sx += ORDERS.length * 24 + 14;
+
+  ctx.fillStyle = 'rgba(200,235,215,.68)';
+  ctx.font = mf(11.5);
+  ctx.fillText('软件 ' + coreBought() + '/' + CORE_SOFT.length + ' · 结单 ' + ordersDone() + '/' + ORDERS.length, sx, cy + 4);
+
+  if (mainReady() && !SAVE.ending) {
+    if (ticketReady()) {
+      crtBtn(x + w - 182, y + 3, 168, h - 6, '启 程 →', '#ffd166', () => {
+        G.scene = 'ending'; G.buttons = [];
+        tone(760, 0.3, 'triangle', 0.07, 200);
+      }, true);
+    } else {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(255,176,0,.92)';
+      ctx.font = mf(11.5, true);
+      ctx.fillText('车票还差 ' + ticketMissing() + ' 件 · 用余钱在下面回收补齐', x + w - 14, cy + 4);
+    }
+  } else {
+    const inv = ticketInv();
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255,176,0,.6)';
+    ctx.font = mf(11.5);
+    ctx.fillText('车票 罐头 ' + inv.can + '/' + TICKET.can + ' · 净水 ' + inv.water + '/' + TICKET.water +
+      ' · 电池 ' + inv.cell + '/' + TICKET.cell, x + w - 14, cy + 4);
+  }
+}
+
+/* 一张软件卡：主线 / 可选共用，只是高度不同 */
+function drawSoftCard(q, x, y, cw, ch, small) {
+  const owned = hasSoft(q.id);
+  const afford = cash() >= q.price;
+
+  ctx.fillStyle = owned ? 'rgba(10,40,26,.92)' : 'rgba(8,20,16,.92)';
+  roundRect(x, y, cw, ch, 8); ctx.fill();
+  ctx.strokeStyle = owned ? 'rgba(120,255,190,.42)' : (afford ? 'rgba(255,176,0,.35)' : 'rgba(90,140,120,.16)');
+  ctx.lineWidth = 1;
+  roundRect(x, y, cw, ch, 8); ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(120,255,190,.55)';
+  ctx.font = mf(10, true);
+  ctx.fillText(q.tag, x + 18, y + 22);
+
+  ctx.fillStyle = owned ? '#8dffc4' : '#e8fff4';
+  ctx.font = mf(small ? 16 : 17, true);
+  ctx.fillText(q.name, x + 18, y + (small ? 44 : 48));
+
+  ctx.fillStyle = 'rgba(200,235,215,.66)';
+  ctx.font = mf(12);
+  wrapText(q.desc, x + 18, y + (small ? 66 : 72), cw - 170, 18);
+
+  ctx.fillStyle = 'rgba(120,255,190,.72)';
+  ctx.font = mf(11.5);
+  ctx.fillText('▸ ' + q.perk, x + 18, y + ch - 12);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = owned ? 'rgba(120,255,190,.55)' : '#ffd166';
+  ctx.font = mf(small ? 17 : 19, true);
+  ctx.fillText(owned ? '已 装' : cashText(q.price), x + cw - 18, y + (small ? 44 : 48));
+
+  if (!owned) {
+    crtBtn(x + cw - 140, y + (small ? 56 : 62), 122, small ? 30 : 34,
+      afford ? '购 买' : '现金不足', afford ? '#8dffc4' : 'rgba(120,150,140,.3)', () => {
+        if (buySoft(q.id)) {
+          repLog('[软件] 已装 ' + q.name);
+          REP.note = '已装「' + q.name + '」→ ' + q.where + (q.unlock ? '；' + q.unlock + ' 可以接了' : '');
+          REP.noteT = 6;
+        } else {
+          REP.note = '现金不够：' + q.name + ' 要 ' + cashText(q.price) + '，先复修旧单攒钱';
+          REP.noteT = 4;
+        }
+      }, true);
+  } else {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255,176,0,.62)';
+    ctx.font = mf(11);
+    ctx.fillText(q.unlock ? '解锁 ' + q.unlock : '常驻增益', x + cw - 18, y + (small ? 44 : 48) + 20);
+  }
+}
+
+function drawShop() {
+  G.buttons = [];
+  crtBackdrop();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8dffc4';
+  ctx.font = mf(24, true);
+  ctx.fillText('软 件 市 场 · 老 崔 的 柜 台', 48, 44);
+  ctx.fillStyle = 'rgba(150,220,190,.5)';
+  ctx.font = mf(11.5);
+  ctx.fillText('// 好软件比好手更值钱：买下来，才接得到下一张单', 50, 66);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = mf(24, true);
+  ctx.fillText(cashText(cash()), W - 48, 44);
+  ctx.fillStyle = 'rgba(150,220,190,.45)';
+  ctx.font = mf(11);
+  ctx.fillText('已装 ' + softCount() + ' / ' + SOFT.length, W - 48, 66);
+
+  drawShopProgress(48, 80, W - 96, 34);
+
+  const cw = 576, gap = 32;
+
+  /* --- 主线软件：4 件，决定能不能接下一张单 --- */
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(120,255,190,.78)';
+  ctx.font = mf(12, true);
+  ctx.fillText('主 线 软 件', 50, 146);
+  ctx.fillStyle = 'rgba(150,220,190,.38)';
+  ctx.font = mf(11);
+  ctx.fillText('4 件 · 缺一件就卡住下一张单', 152, 146);
+
+  const ch1 = 128, y0 = 156;
+  CORE_SOFT.forEach((id, i) => {
+    const q = softOf(id);
+    drawSoftCard(q, 48 + (i % 2) * (cw + gap), y0 + Math.floor(i / 2) * (ch1 + 10), cw, ch1, false);
+  });
+
+  /* --- 可选增益：余钱再买，不影响主线 --- */
+  const y1 = y0 + 2 * ch1 + 10 + 24;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255,209,102,.7)';
+  ctx.font = mf(12, true);
+  ctx.fillText('可 选 增 益', 50, y1);
+  ctx.fillStyle = 'rgba(150,220,190,.38)';
+  ctx.font = mf(11);
+  ctx.fillText('非必需 · 先把主线四件和车票凑齐，余钱再买', 152, y1);
+
+  const ch2 = 104, y2 = y1 + 10;
+  ['hotair', 'channel'].forEach((id, i) => {
+    const q = softOf(id);
+    drawSoftCard(q, 48 + i * (cw + gap), y2, cw, ch2, true);
+  });
+
+  /* --- 回收站：现金 → 车票物资，给钱一个去处 --- */
+  const ry = y2 + ch2 + 12, rh = 56;
+  crtPanel(48, ry, W - 96, rh, '', 'rgba(255,176,0,.26)');
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255,209,102,.85)';
+  ctx.font = mf(12, true);
+  ctx.fillText('回 收', 62, ry + 24);
+  ctx.fillStyle = 'rgba(150,220,190,.45)';
+  ctx.font = mf(10.5);
+  ctx.fillText('余钱换车票物资', 62, ry + 42);
+
+  const inv = ticketInv();
+  ['can', 'water', 'cell'].forEach((k, i) => {
+    const bx = 196 + i * 196;
+    const full = inv[k] >= TICKET[k];
+    const afford = cash() >= RECYCLE[k];
+    crtBtn(bx, ry + 12, 184, 32,
+      full ? (TICKET_NAME[k] + ' ' + inv[k] + '/' + TICKET[k] + ' 已满')
+        : (TICKET_NAME[k] + ' ' + inv[k] + '/' + TICKET[k] + '   ¥' + RECYCLE[k]),
+      full ? 'rgba(120,255,190,.4)' : (afford ? '#ffd166' : 'rgba(120,150,140,.3)'),
+      () => {
+        if (full) return;
+        const got = buySupply(k, 1);
+        if (got) { REP.note = '回收：' + TICKET_NAME[k] + ' +1（' + ticketInv()[k] + '/' + TICKET[k] + '）'; REP.noteT = 3; }
+        else { REP.note = '现金不够：' + TICKET_NAME[k] + ' 要 ' + cashText(RECYCLE[k]) + '，先复修旧单'; REP.noteT = 3; }
+      }, true);
+  });
+
+  const cost = recycleCost();
+  const need = ticketMissing() > 0;
+  crtBtn(W - 236, ry + 12, 172, 32,
+    need ? ('一 次 补 齐 ¥' + cost) : '车 票 已 齐 ✓',
+    need ? (cash() >= cost ? '#8dffc4' : 'rgba(255,176,0,.55)') : 'rgba(120,255,190,.5)',
+    () => {
+      if (!need) return;
+      const c = recycleCost();
+      if (cash() < c) {
+        REP.note = '现金不够：补齐还差 ' + cashText(c - cash()) + '，先复修旧单'; REP.noteT = 3.5;
+        tone(160, 0.14, 'sawtooth', 0.05);
+        return;
+      }
+      ['can', 'water', 'cell'].forEach(k => buySupply(k, 99));
+      REP.note = '回收：车票已补齐（罐头 ' + ticketInv().can + ' · 净水 ' + ticketInv().water +
+        ' · 电池 ' + ticketInv().cell + '）'; REP.noteT = 4;
+      tone(700, 0.16, 'triangle', 0.06, 160);
+    }, true);
+
+  ctx.textAlign = 'left';
+  if (REP.noteT > 0 && REP.note) {
+    ctx.fillStyle = '#ffb000';
+    ctx.font = mf(11.5, true);
+    ctx.fillText('⚠ ' + REP.note, 48, 700);
+  } else {
+    ctx.fillStyle = 'rgba(150,220,190,.32)';
+    ctx.font = mf(11);
+    ctx.fillText('买软件 → 解锁下一张单 → 修好拿现金 → 再买下一件；余钱在回收站换成车票物资。', 48, 700);
+  }
+
+  crtBtn(W - 216, 648, 150, 34, '← 接 单 台', 'rgba(120,255,190,.6)', () => { G.scene = 'workbench'; G.buttons = []; }, true);
+}
+
+/* 买软件后的「能力激活」：终端逐行滚出，告诉玩家这东西装到哪去了 */
+function drawSoftFx() {
+  const f = G.softFx;
+  if (!f) return;
+  const q = f.q;
+  const t = f.t;
+  const a = Math.min(1, t / 0.18, Math.max(0, (f.dur - t) / 0.4));
+
+  ctx.save();
+  ctx.globalAlpha = a;
+
+  ctx.fillStyle = 'rgba(2,8,6,.74)';
+  ctx.fillRect(0, 0, W, H);
+
+  const pw = 640, ph = 226, px = (W - pw) / 2, py = (H - ph) / 2 - 10;
+  ctx.fillStyle = 'rgba(3,11,8,.97)';
+  roundRect(px, py, pw, ph, 8); ctx.fill();
+  crtPanel(px, py, pw, ph, 'SOFTWARE  //  mount', 'rgba(120,255,190,.62)');
+
+  // 扫描光带
+  const sy = py + 40 + ((t * 130) % (ph - 56));
+  const g = ctx.createLinearGradient(0, sy - 20, 0, sy + 20);
+  g.addColorStop(0, 'rgba(120,255,190,0)');
+  g.addColorStop(.5, 'rgba(120,255,190,.1)');
+  g.addColorStop(1, 'rgba(120,255,190,0)');
+  ctx.fillStyle = g; ctx.fillRect(px + 2, sy - 20, pw - 4, 40);
+
+  const lines = [
+    ['> mount /lic/' + q.id + '.lic ...', 'rgba(150,220,190,.6)', 12, false],
+    ['[ OK ] ' + q.name + ' 已挂载', '#8dffc4', 14, true],
+    ['▸ ' + q.perk, '#ffd166', 13, true],
+    ['▸ 去哪用：' + q.where, 'rgba(200,235,215,.85)', 12.5, false],
+    [q.unlock ? '▸ ' + q.unlock + ' 现在可以接了' : '▸ 常驻增益，已自动生效', 'rgba(255,209,102,.9)', 12.5, false]
+  ];
+
+  ctx.textAlign = 'left';
+  for (let i = 0; i < lines.length; i++) {
+    const st = 0.1 + i * 0.26;
+    if (t < st) break;
+    const p = Math.min(1, (t - st) / 0.16);
+    ctx.globalAlpha = a * p;
+    ctx.font = mf(lines[i][2], lines[i][3]);
+    ctx.fillStyle = lines[i][1];
+    const txt = lines[i][0];
+    ctx.fillText(txt.slice(0, Math.max(1, Math.ceil(txt.length * p))), px + 26, py + 52 + i * 30);
+  }
+  ctx.globalAlpha = a;
+
+  // 底部进度条 + 提示
+  const bw = pw - 52, bp = Math.min(1, t / 0.9);
+  ctx.fillStyle = 'rgba(90,200,150,.16)';
+  roundRect(px + 26, py + ph - 24, bw, 5, 3); ctx.fill();
+  ctx.fillStyle = 'rgba(120,255,190,.75)';
+  roundRect(px + 26, py + ph - 24, bw * bp, 5, 3); ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(180,240,215,.55)';
+  ctx.font = mf(10.5);
+  ctx.fillText('点击任意处关闭', W / 2, py + ph + 26);
+
+  ctx.restore();
+}
+
+/* ---------------- 场景：诊断台 ---------------- */
+function drawDiagnose() {
+  G.buttons = [];
+  const t = performance.now() / 1000;
+  crtBackdrop();
+  const o = REP.order;
+  if (!o) { G.scene = 'workbench'; return; }
+
+  // 顶栏
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8dffc4';
+  ctx.font = mf(18, true);
+  ctx.fillText(o.id + ' · ' + o.card, 40, 40);
+  ctx.fillStyle = 'rgba(160,220,195,.6)';
+  ctx.font = mf(12);
+  ctx.fillText(o.client + ' · ' + o.from + '  ｜  ' + o.symptom, 40, 62);
+
+  // 已就绪的软件角标：买了的软件在哪生效，一眼看到（不然玩家不知道「该拿它去用」）
+  const chips = [];
+  if (hasSoft('gpuz')) chips.push('GPU-Z 标称对照');
+  if (hasSoft('esr')) chips.push('ESR 夹 直读');
+  if (hasSoft('dsview')) chips.push('DSView 纹波');
+  if (hasSoft('mats')) chips.push('MATS 颗粒定位');
+  if (chips.length) {
+    let cxp = W - 336;
+    ctx.font = mf(10.5, true);
+    for (let i = chips.length - 1; i >= 0; i--) {
+      const tw = ctx.measureText(chips[i]).width + 26;
+      cxp -= tw;
+      ctx.fillStyle = 'rgba(16,54,38,.94)';
+      roundRect(cxp, 20, tw, 24, 12); ctx.fill();
+      ctx.strokeStyle = 'rgba(120,255,190,.42)'; ctx.lineWidth = 1;
+      roundRect(cxp, 20, tw, 24, 12); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cxp + 10, 32, 3, 0, TAU);
+      ctx.fillStyle = '#8dffc4'; ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#9fe8c4';
+      ctx.fillText(chips[i], cxp + 17, 36);
+      cxp -= 8;
+    }
+  }
+
+  crtBtn(W - 320, 20, 130, 34, '← 接单台', 'rgba(120,255,190,.55)', () => { G.scene = 'workbench'; G.buttons = []; }, true);
+  crtBtn(W - 176, 20, 136, 34, REP.powered ? '断 电' : '上 电', REP.powered ? '#ffb000' : '#8dffc4', powerToggle, true);
+  crtBtn(W - 176, 60, 136, 28, '保护复位', 'rgba(120,255,190,.45)', resetProt, true);
+
+  // 板子
+  drawRepairBoard(40, 92, 620, 396, t);
+
+  // 万用表
+  const mx = 680, my = 92, mw = 560, mh = 200;
+  crtPanel(mx, my, mw, mh, 'DIGITAL MULTIMETER  DT-830B');
+
+  // LCD
+  ctx.fillStyle = '#0a1a10';
+  roundRect(mx + 20, my + 34, 380, 88, 6); ctx.fill();
+  ctx.strokeStyle = 'rgba(120,255,190,.25)';
+  roundRect(mx + 20, my + 34, 380, 88, 6); ctx.stroke();
+
+  const rd = REP.reading;
+  ctx.textAlign = 'right';
+  if (rd) {
+    const col = rd.num === 'TRIP' ? '#ff6b6b' : (rd.num === 'O.L' ? '#ffb000' : '#ffd166');
+    ctx.fillStyle = col;
+    ctx.font = mf(46, true);
+    ctx.fillText(rd.num, mx + 320, my + 100);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = col;
+    ctx.font = mf(20, true);
+    ctx.fillText(rd.unit, mx + 330, my + 100);
+  } else {
+    ctx.fillStyle = 'rgba(255,209,102,.28)';
+    ctx.font = mf(40, true);
+    ctx.fillText('- - - -', mx + 320, my + 100);
+  }
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(160,220,195,.55)';
+  ctx.font = mf(11);
+  ctx.fillText('MODE ' + (REP.mode === 'ohm' ? 'Ω 对地电阻' : 'V 直流电压') +
+    '   探针 ' + (REP.probe ? (REP.probe === 'Q3' ? 'Q3 D-S' : RAILS[REP.probe].name) : '未接触'), mx + 20, my + 138);
+  ctx.fillStyle = REP.powered ? 'rgba(120,255,190,.8)' : 'rgba(255,176,0,.6)';
+  ctx.fillText(REP.powered ? '● 已上电' : (REP.tripped ? '● 保护锁定' : '○ 未上电'), mx + 20, my + 158);
+
+  // 档位按钮
+  crtBtn(mx + 420, my + 34, 120, 40, '电阻档 Ω', REP.mode === 'ohm' ? '#8dffc4' : 'rgba(120,255,190,.4)',
+    () => { REP.mode = 'ohm'; REP.reading = null; repLog('[档位] 电阻档'); tone(560, 0.04, 'square', 0.04); });
+  crtBtn(mx + 420, my + 82, 120, 40, '电压档 V', REP.mode === 'volt' ? '#8dffc4' : 'rgba(120,255,190,.4)',
+    () => { REP.mode = 'volt'; REP.reading = null; repLog('[档位] 电压档'); tone(620, 0.04, 'square', 0.04); });
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(160,220,195,.45)';
+  ctx.font = mf(10);
+  ctx.fillText('烧板 ' + REP.burns + ' / 3', mx + 480, my + 140);
+
+  // 软件带来的能力：GPU-Z 显示标称值对照，DSView 显示输入纹波
+  if (hasSoft('gpuz')) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(120,255,190,.55)';
+    ctx.font = mf(10.5);
+    const nom = ['12V 2MΩ', '5V 10.5kΩ', '3.3V 95kΩ', 'PEX 15Ω', 'VCore 0.8Ω', 'VMem 27Ω'];
+    ctx.fillText('GPU-Z 标称：' + nom.join(' · '), mx + 20, my + 182);
+  }
+  if (hasSoft('dsview') && REP.powered) {
+    const rip = (28 + Math.abs(Math.sin(t * 3)) * 22).toFixed(0);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255,209,102,.85)';
+    ctx.font = mf(11.5, true);
+    ctx.fillText('DSView 纹波 ' + rip + 'mV', mx + mw - 20, my + 182);
+  }
+
+  // 终端日志
+  crtPanel(680, 304, 560, 184, 'TERMINAL  //  operation log');
+  ctx.textAlign = 'left';
+  ctx.font = mf(12);
+  for (let i = 0; i < Math.min(REP.log.length, 5); i++) {
+    ctx.fillStyle = REP.log[i].indexOf('!!') === 0 ? '#ff6b6b'
+      : (REP.log[i].indexOf('[!]') === 0 ? '#ffb000' : 'rgba(170,240,205,.75)');
+    ctx.fillText(REP.log[i], 696, 352 + i * 24);
+  }
+
+  // 诊断结论
+  crtPanel(40, 500, 1200, 196, 'DIAGNOSIS  //  选一条结论，再提交');
+  for (let i = 0; i < o.opts.length; i++) {
+    const cx = 60 + (i % 2) * 596, cy = 534 + Math.floor(i / 2) * 56;
+    const on = REP.choice === i;
+    G.buttons.push({ x: cx, y: cy, w: 576, h: 46, cb: () => { REP.choice = i; tone(640, 0.04, 'square', 0.04); } });
+    ctx.fillStyle = on ? 'rgba(30,80,56,.95)' : 'rgba(10,24,18,.9)';
+    roundRect(cx, cy, 576, 46, 6); ctx.fill();
+    ctx.strokeStyle = on ? '#8dffc4' : 'rgba(90,200,150,.22)';
+    ctx.lineWidth = on ? 2 : 1;
+    roundRect(cx, cy, 576, 46, 6); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 22, cy + 23, 7, 0, TAU);
+    ctx.strokeStyle = on ? '#8dffc4' : 'rgba(120,255,190,.35)'; ctx.stroke();
+    if (on) { ctx.beginPath(); ctx.arc(cx + 22, cy + 23, 3.5, 0, TAU); ctx.fillStyle = '#8dffc4'; ctx.fill(); }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = on ? '#e8fff4' : 'rgba(200,235,215,.7)';
+    ctx.font = mf(12.5);
+    ctx.fillText(o.opts[i], cx + 40, cy + 28);
+  }
+  crtBtn(1044, 648, 176, 40, '提 交 诊 断', '#ffb000', submitDiag, true);
+
+  if (REP.tripped) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,40,40,' + (0.06 + 0.05 * Math.sin(t * 14)) + ')';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+}
+
+/* ---------------- 场景：诊断结算 ---------------- */
+function drawDiagResult() {
+  G.buttons = [];
+  crtBackdrop();
+  const v = REP.verdict || { ok: false, note: '' };
+  const o = REP.order;
+
+  const px = 240, py = 120, pw = 800, ph = 470;
+  crtPanel(px, py, pw, ph, 'SETTLEMENT  //  结单', v.ok ? 'rgba(120,255,190,.55)' : 'rgba(255,110,90,.55)');
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = v.ok ? '#8dffc4' : '#ff8b6b';
+  ctx.font = mf(44, true);
+  ctx.fillText(v.ok ? '诊 断 命 中' : '诊 断 错 误', W / 2, py + 96);
+
+  ctx.fillStyle = 'rgba(200,235,215,.72)';
+  ctx.font = mf(13);
+  ctx.fillText(o.id + ' · ' + o.card + ' · ' + o.client + ' · ' + o.from, W / 2, py + 128);
+
+  // 真因
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255,176,0,.85)';
+  ctx.font = mf(13, true);
+  ctx.fillText('真 因', px + 46, py + 170);
+  ctx.fillStyle = '#dff8ea';
+  ctx.font = mf(14);
+  wrapText(o.note, px + 110, py + 170, pw - 160, 22);
+
+  ctx.fillStyle = 'rgba(255,176,0,.85)';
+  ctx.font = mf(13, true);
+  ctx.fillText('你的结论', px + 46, py + 226);
+  ctx.fillStyle = v.ok ? '#8dffc4' : 'rgba(255,140,110,.9)';
+  ctx.font = mf(13);
+  wrapText(REP.choice >= 0 ? o.opts[REP.choice] : '（未选择）', px + 130, py + 226, pw - 180, 20);
+
+  // 报酬
+  if (v.ok) {
+    ctx.fillStyle = 'rgba(255,176,0,.85)';
+    ctx.font = mf(13, true);
+    ctx.fillText('报 酬', px + 46, py + 284);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = mf(16, true);
+    ctx.fillText((o.pay.can ? '罐头×' + o.pay.can + '   ' : '') +
+      (o.pay.water ? '净水×' + o.pay.water + '   ' : '') +
+      (o.pay.cell ? '电池×' + o.pay.cell : ''), px + 130, py + 284);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = mf(20, true);
+    ctx.fillText('+ ' + cashText(REP.cashGain), px + 130, py + 314);
+    ctx.fillStyle = 'rgba(120,255,190,.6)';
+    ctx.font = mf(12);
+    ctx.fillText('+300 积分' + (hasSoft('channel') ? ' · 渠道加成 +40% 已计入' : ''), px + 130, py + 338);
+  } else {
+    ctx.fillStyle = 'rgba(255,140,110,.8)';
+    ctx.font = mf(13);
+    ctx.fillText('这单没结，客户把卡抱走了 —— 但你还活着，工具也还在。', px + 46, py + 284);
+    ctx.fillStyle = 'rgba(160,220,195,.5)';
+    ctx.font = mf(11.5);
+    ctx.fillText('没拿到现金：诊断软件白买了也没用，下次先测再下结论。', px + 46, py + 314);
+  }
+
+  const done = Object.keys(SAVE.rep || {}).filter(k => SAVE.rep[k] === 'ok').length;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(160,220,195,.5)';
+  ctx.font = mf(12);
+  ctx.fillText('已结单 ' + done + ' / ' + ORDERS.length, W / 2, py + ph - 20);
+
+  crtBtn(W / 2 - 250, py + ph - 84, 220, 48, v.ok ? '下 一 单 →' : '重 新 接 单', '#8dffc4', () => {
+    if (v.ok) {
+      let next = -1;
+      for (let i = 0; i < ORDERS.length; i++) {
+        const st = (SAVE.rep || {})[ORDERS[i].id];
+        if (st !== 'ok') { next = i; break; }
+      }
+      if (next >= 0) openOrder(next); else { G.scene = 'workbench'; G.buttons = []; }
+    } else {
+      openOrder(REP.idx);
+    }
+  });
+  crtBtn(W / 2 + 30, py + ph - 84, 220, 48, '回 接 单 台', 'rgba(120,255,190,.6)', () => {
+    G.scene = 'workbench'; G.buttons = [];
+  });
+}
+
+/* ---------------- 场景：换件台 ---------------- */
+function drawMosShape(x, y, sc) {
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(sc || 1, sc || 1);
+  ctx.fillStyle = '#3b4652';
+  roundRect(-24, -18, 48, 9, 2); ctx.fill();          // 散热片
+  ctx.fillStyle = '#12161c';
+  roundRect(-21, -9, 42, 28, 3); ctx.fill();
+  ctx.strokeStyle = 'rgba(180,200,215,.35)'; ctx.lineWidth = 1;
+  roundRect(-21, -9, 42, 28, 3); ctx.stroke();
+  ctx.fillStyle = 'rgba(200,215,225,.45)';
+  ctx.font = mf(9, true); ctx.textAlign = 'center';
+  ctx.fillText('Q3', 0, 6);
+  ctx.fillStyle = '#c9d4dc';
+  for (let i = 0; i < 3; i++) ctx.fillRect(-15 + i * 12, 19, 7, 11);
+  ctx.restore();
+}
+
+function drawCapShape(x, y, sc) {
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(sc || 1, sc || 1);
+  ctx.fillStyle = '#1b2733';
+  roundRect(-18, -20, 36, 40, 6); ctx.fill();
+  ctx.strokeStyle = 'rgba(180,200,215,.3)'; ctx.lineWidth = 1;
+  roundRect(-18, -20, 36, 40, 6); ctx.stroke();
+  ctx.fillStyle = 'rgba(200,215,225,.28)';
+  ctx.beginPath(); ctx.ellipse(0, -18, 18, 5, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(200,215,225,.4)';
+  ctx.font = mf(8, true); ctx.textAlign = 'center';
+  ctx.fillText('470µF', 0, 4);
+  ctx.restore();
+}
+
+function drawResShape(x, y, sc) {
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(sc || 1, sc || 1);
+  ctx.fillStyle = '#0f1419';
+  roundRect(-24, -12, 48, 24, 3); ctx.fill();
+  ctx.fillStyle = '#1a222b';
+  roundRect(-16, -8, 32, 16, 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(200,215,225,.3)'; ctx.lineWidth = 1;
+  roundRect(-16, -8, 32, 16, 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(200,215,225,.4)';
+  ctx.font = mf(8, true); ctx.textAlign = 'center';
+  ctx.fillText('10k', 0, 3);
+  ctx.restore();
+}
+
+function drawComp(kind, x, y, sc) {
+  if (kind === 'mos') drawMosShape(x, y, sc);
+  else if (kind === 'cap') drawCapShape(x, y, sc);
+  else drawResShape(x, y, sc);
+}
+
+/* 换件热度条：和主玩法同一套绿区逻辑 */
+function drawRwHeat(x, y, w, h) {
+  const z = rwZone();
+  ctx.fillStyle = 'rgba(10,20,16,.9)';
+  roundRect(x - 8, y - 8, w + 16, h + 16, 8); ctx.fill();
+  ctx.strokeStyle = 'rgba(120,255,190,.2)'; ctx.lineWidth = 1;
+  roundRect(x - 8, y - 8, w + 16, h + 16, 8); ctx.stroke();
+
+  ctx.fillStyle = '#18222c';
+  roundRect(x, y, w, h, 5); ctx.fill();
+  ctx.fillStyle = 'rgba(124,255,178,.22)';
+  ctx.fillRect(x + w * z.lo / 100, y, w * (z.hi - z.lo) / 100, h);
+  ctx.fillStyle = 'rgba(124,255,178,.4)';
+  ctx.fillRect(x + w * (z.perfect - 6) / 100, y, w * 0.12, h);
+
+  const hw = w * REP.rw.heat / 100;
+  if (hw > 0.5) {
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, '#4ecdc4'); g.addColorStop(0.55, '#ffd166');
+    g.addColorStop(0.8, '#ff6b6b'); g.addColorStop(1, '#ff2d2d');
+    ctx.fillStyle = g;
+    roundRect(x, y, Math.max(5, hw), h, 5); ctx.fill();
+  }
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x + hw - 1.5, y - 4, 3, h + 8);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(200,235,215,.65)';
+  ctx.font = mf(11);
+  ctx.fillText(REP.rw.heating ? '加热中…绿区松手' : '按住焊盘加热，绿区松手', x, y - 14);
+}
+
+function drawRework() {
+  G.buttons = [];
+  const t = performance.now() / 1000;
+  crtBackdrop();
+  const o = REP.order;
+  if (!o) { G.scene = 'workbench'; return; }
+  const RW = REP.rw;
+  const lock = !!(RW && RW.anim);        // 焊接动画期间锁输入
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8dffc4';
+  ctx.font = mf(18, true);
+  ctx.fillText(o.id + ' · ' + o.card + ' · 换件台', 40, 40);
+  ctx.fillStyle = 'rgba(160,220,195,.6)';
+  ctx.font = mf(12);
+  ctx.fillText('诊断：' + rwTaskText(), 40, 62);
+
+  if (!lock) crtBtn(W - 176, 20, 136, 34, '← 接单台', 'rgba(120,255,190,.55)', () => { G.scene = 'workbench'; G.buttons = []; }, true);
+
+  drawRepairBoard(40, 92, 620, 396, t);
+
+  // 坏 MOS：闪红框 + X
+  const qx = TP_POS.Q3.x, qy = TP_POS.Q3.y;
+  const pulse = 0.5 + 0.5 * Math.sin(t * 6);
+  if (!RW.done) {
+    ctx.strokeStyle = 'rgba(255,80,70,' + (0.5 + pulse * 0.5) + ')';
+    ctx.lineWidth = 2;
+    roundRect(qx - 34, qy - 30, 68, 60, 6); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,80,70,' + (0.3 + pulse * 0.4) + ')';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(qx - 14, qy - 14); ctx.lineTo(qx + 14, qy + 14);
+    ctx.moveTo(qx + 14, qy - 14); ctx.lineTo(qx - 14, qy + 14);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,120,100,' + (0.6 + pulse * 0.4) + ')';
+    ctx.font = mf(11, true); ctx.textAlign = 'center';
+    ctx.fillText('Q3 损坏', qx, qy + 52);
+  } else if (RW.anim) {
+    drawReworkWeld(RW.anim, qx, qy);
+  } else {
+    drawMosShape(qx, qy, 0.8);
+    ctx.strokeStyle = 'rgba(120,255,190,.85)'; ctx.lineWidth = 2;
+    roundRect(qx - 32, qy - 26, 64, 54, 6); ctx.stroke();
+    ctx.fillStyle = '#8dffc4'; ctx.font = mf(11, true); ctx.textAlign = 'center';
+    ctx.fillText('已更换 ✓', qx, qy - 36);
+  }
+
+  // 任务面板
+  crtPanel(680, 92, 560, 106, 'TASK  //  这一步要做什么');
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#dff8ea';
+  ctx.font = mf(13);
+  wrapText(rwTaskText(), 696, 132, 528, 22);
+  ctx.fillStyle = 'rgba(255,176,0,.8)';
+  ctx.font = mf(12);
+  ctx.fillText('① 右托盘选场管  ② 点 Q3 焊盘按住  ③ 绿区松手', 696, 178);
+
+  // 元件托盘
+  ctx.fillStyle = 'rgba(120,255,190,.55)';
+  ctx.font = mf(12, true);
+  ctx.fillText('元件托盘 // 只有一颗是对的', 690, 222);
+  for (let i = 0; i < RW_TRAY.length; i++) {
+    const b = RW_TRAY[i];
+    const on = RW.picked === i;
+    if (!lock) G.buttons.push({ x: b.x, y: b.y, w: b.w, h: b.h, cb: () => { RW.picked = i; RW.msg = b.kind === 'mos' ? '拿好了，对准 Q3 焊盘按住加热' : ('这是' + b.name + '，先别急'); RW.msgT = 2; tone(620, 0.05, 'triangle', 0.05); } });
+    ctx.fillStyle = on ? 'rgba(30,80,56,.95)' : 'rgba(10,24,18,.9)';
+    roundRect(b.x, b.y, b.w, b.h, 7); ctx.fill();
+    ctx.strokeStyle = on ? '#8dffc4' : 'rgba(90,200,150,.22)';
+    ctx.lineWidth = on ? 2 : 1;
+    roundRect(b.x, b.y, b.w, b.h, 7); ctx.stroke();
+
+    drawComp(b.kind, b.x + b.w / 2, b.y + 56, 1.15);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = on ? '#e8fff4' : 'rgba(200,235,215,.72)';
+    ctx.font = mf(12, true);
+    ctx.fillText(b.name, b.x + b.w / 2, b.y + 106);
+    ctx.fillStyle = 'rgba(160,220,195,.5)';
+    ctx.font = mf(10);
+    ctx.fillText(b.spec, b.x + b.w / 2, b.y + 124);
+  }
+
+  drawRwHeat(696, 416, 528, 26);
+
+  // 终端日志
+  crtPanel(680, 452, 560, 180, 'TERMINAL  //  operation log');
+  ctx.textAlign = 'left';
+  ctx.font = mf(12);
+  for (let i = 0; i < Math.min(REP.log.length, 5); i++) {
+    ctx.fillStyle = REP.log[i].indexOf('!!') === 0 ? '#ff6b6b'
+      : (REP.log[i].indexOf('[!]') === 0 ? '#ffb000' : 'rgba(170,240,205,.75)');
+    ctx.fillText(REP.log[i], 696, 500 + i * 24);
+  }
+
+  if (RW.msgT > 0 && RW.msg) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffb000';
+    ctx.font = mf(13, true);
+    ctx.fillText(RW.msg, 40, 512);
+  }
+
+  // 手上拿的元件跟着指针（带手套，和主玩法同一套捏取表现）
+  if (RW.picked >= 0 && !RW.done) {
+    const b = RW_TRAY[RW.picked];
+    ctx.save();
+    ctx.globalAlpha = 0.94;
+    handGroup(G.mx, G.my, () => {
+      drawComp(b.kind, G.mx, G.my, 1.2);
+      drawHandGrab(G.mx, G.my);
+    });
+    ctx.restore();
+  }
+
+  drawParticles();
+}
+
+/* 换件完成动画：元件从手上落下 → 锡光 → 焊点由暗转亮 → 绿框淡入 */
+function drawReworkWeld(A, qx, qy) {
+  const p = Math.min(1, A.t / A.dur);
+  const fall = Math.min(1, p / 0.36);
+  const e = 1 - Math.pow(1 - fall, 3);              // 落下缓动
+  const cx = A.fromX + (qx - A.fromX) * e;
+  const cy = A.fromY + (qy - A.fromY) * e - Math.sin(Math.PI * fall) * 14;
+  const sc = 1.2 - 0.4 * e;                          // 从手上的 1.2 缩到成品的 0.8
+
+  // 红框「Q3 损坏」淡出
+  if (p < 0.5) {
+    const a = 1 - p / 0.5;
+    ctx.strokeStyle = 'rgba(255,80,70,' + (a * 0.8) + ')';
+    ctx.lineWidth = 2;
+    roundRect(qx - 34, qy - 30, 68, 60, 6); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,120,100,' + a + ')';
+    ctx.font = mf(11, true); ctx.textAlign = 'center';
+    ctx.fillText('Q3 损坏', qx, qy + 52);
+  }
+
+  // 落下过程中的落点阴影
+  if (fall < 1) {
+    ctx.fillStyle = 'rgba(0,0,0,' + (0.28 * e) + ')';
+    ctx.beginPath(); ctx.ellipse(qx, qy + 24, 26 * e, 7 * e, 0, 0, TAU); ctx.fill();
+  }
+  drawMosShape(cx, cy, sc);
+
+  if (fall >= 1) {
+    // 三个引脚焊点：由暗转亮
+    const s = Math.min(1, (p - 0.36) / 0.28);
+    for (let i = 0; i < 3; i++) {
+      const px = qx + (-9 + i * 10), py = qy + 20;
+      ctx.beginPath(); ctx.arc(px, py, 3.4 + 2.4 * (1 - s), 0, TAU);
+      ctx.fillStyle = 'rgba(' + Math.round(120 + 100 * s) + ',' + Math.round(150 + 100 * s) + ',' +
+        Math.round(160 + 80 * s) + ',' + (0.35 + 0.6 * s) + ')';
+      ctx.fill();
+    }
+    // 焊锡余温：一圈快速衰减的暖光
+    const glow = Math.max(0, 1 - (p - 0.36) / 0.3);
+    if (glow > 0) {
+      const g = ctx.createRadialGradient(qx, qy + 12, 2, qx, qy + 12, 48);
+      g.addColorStop(0, 'rgba(255,226,150,' + (0.45 * glow) + ')');
+      g.addColorStop(1, 'rgba(255,226,150,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(qx, qy + 12, 48, 0, TAU); ctx.fill();
+    }
+  }
+
+  // 绿框「已更换 ✓」淡入
+  const ga = Math.max(0, Math.min(1, (p - 0.55) / 0.25));
+  if (ga > 0) {
+    ctx.strokeStyle = 'rgba(120,255,190,' + (0.85 * ga) + ')'; ctx.lineWidth = 2;
+    roundRect(qx - 32, qy - 26, 64, 54, 6); ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(141,255,196,' + ga + ')';
+    ctx.font = mf(11, true);
+    ctx.fillText('已更换 ✓', qx, qy - 36);
+    ctx.fillStyle = 'rgba(255,209,102,' + ga + ')';
+    ctx.font = mf(12, true);
+    ctx.fillText('焊点 ' + A.q + ' 分', qx, qy + 74);
+  }
+}
+
+/* ---------------- 场景：点亮 ---------------- */
+function drawRepairDone() {
+  G.buttons = [];
+  const t = performance.now() / 1000;
+  const d = REP.doneT;
+  crtBackdrop();
+  const o = REP.order;
+  if (!o) { G.scene = 'workbench'; return; }
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8dffc4';
+  ctx.font = mf(18, true);
+  ctx.fillText(o.id + ' · ' + o.card + ' · 上电测试', 40, 40);
+  ctx.fillStyle = 'rgba(160,220,195,.6)';
+  ctx.font = mf(12);
+  ctx.fillText('换件完成，接显示器，按电源', 40, 62);
+
+  drawRepairBoard(40, 92, 620, 396, t);
+
+  // 换好的 MOS
+  drawMosShape(TP_POS.Q3.x, TP_POS.Q3.y, 0.8);
+  ctx.strokeStyle = 'rgba(120,255,190,.8)'; ctx.lineWidth = 2;
+  roundRect(TP_POS.Q3.x - 32, TP_POS.Q3.y - 26, 64, 54, 6); ctx.stroke();
+
+  // 风扇：d > 0.5 开始转
+  const fanOn = d > 0.5;
+  for (let f = 0; f < 2; f++) {
+    const fx = 40 + 148 + f * 188, fy = 92 + 318;
+    ctx.fillStyle = 'rgba(10,16,20,.9)';
+    ctx.beginPath(); ctx.arc(fx, fy, 52, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(160,195,215,.4)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(fx, fy, 52, 0, TAU); ctx.stroke();
+    const spin = fanOn ? t * 9 : 0;
+    for (let b = 0; b < 7; b++) {
+      const a = spin + b * TAU / 7;
+      ctx.save();
+      ctx.translate(fx, fy); ctx.rotate(a);
+      ctx.fillStyle = fanOn ? 'rgba(196,220,235,.6)' : 'rgba(130,150,165,.22)';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(30, -14, 44, 2);
+      ctx.quadraticCurveTo(28, 12, 0, 0);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#232f39';
+    ctx.beginPath(); ctx.arc(fx, fy, 13, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(180,210,225,.35)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(fx, fy, 13, 0, TAU); ctx.stroke();
+  }
+
+  // 供电指示灯
+  const led = d > 0.5 ? Math.min(1, (d - 0.5) * 3) : 0;
+  ctx.fillStyle = 'rgba(' + Math.round(80 + 40 * led) + ',' + Math.round(90 + 160 * led) + ',' + Math.round(70 + 40 * led) + ',1)';
+  ctx.beginPath(); ctx.arc(40 + 574, 92 + 210, 5, 0, TAU); ctx.fill();
+  if (led > 0) {
+    const g = ctx.createRadialGradient(40 + 574, 92 + 210, 0, 40 + 574, 92 + 210, 26);
+    g.addColorStop(0, 'rgba(120,255,190,' + (0.5 * led) + ')');
+    g.addColorStop(1, 'rgba(120,255,190,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(40 + 574, 92 + 210, 26, 0, TAU); ctx.fill();
+  }
+
+  // 显示器：黑 → 亮
+  const px = 680, py = 92, pw = 560, ph = 300;
+  crtPanel(px, py, pw, ph, 'DISPLAY  //  HDMI 1');
+  const mx = px + 40, my = py + 46, mw = pw - 80, mh = ph - 96;
+  ctx.fillStyle = '#05090c';
+  roundRect(mx, my, mw, mh, 6); ctx.fill();
+  const lit = d > 1.2 ? Math.min(1, (d - 1.2) / 1.0) : 0;
+  if (lit > 0) {
+    const g = ctx.createLinearGradient(mx, my, mx, my + mh);
+    g.addColorStop(0, 'rgba(24,70,110,' + lit + ')');
+    g.addColorStop(1, 'rgba(10,30,48,' + lit + ')');
+    ctx.fillStyle = g;
+    roundRect(mx, my, mw, mh, 6); ctx.fill();
+    ctx.globalAlpha = lit * 0.8;
+    ctx.fillStyle = 'rgba(140,220,255,.5)';
+    ctx.fillRect(mx + 30, my + 30, mw - 60, 10);
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = 'rgba(160,230,255,.28)';
+      ctx.fillRect(mx + 30, my + 58 + i * 22, (mw - 60) * (0.5 - i * 0.07), 8);
+    }
+    ctx.fillStyle = 'rgba(120,255,190,.55)';
+    ctx.fillRect(mx + mw - 78, my + mh - 30, 48, 8);
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = 'rgba(120,255,190,.3)'; ctx.lineWidth = 1;
+  roundRect(mx, my, mw, mh, 6); ctx.stroke();
+
+  // 自检日志
+  crtPanel(680, 408, 560, 226, 'POST  //  上电自检');
+  const lines = [
+    [0.15, '> 上电自检...'],
+    [0.55, '> 12V / 5V / 3V3 轨电压正常'],
+    [0.95, '> VCore 0.90V 稳定，无过流'],
+    [1.35, '> 显存训练通过'],
+    [1.85, '> 卡活了。']
+  ];
+  ctx.textAlign = 'left';
+  for (let i = 0; i < lines.length; i++) {
+    if (d < lines[i][0]) continue;
+    ctx.fillStyle = i === lines.length - 1 ? '#8dffc4' : 'rgba(170,240,205,.72)';
+    ctx.font = mf(i === lines.length - 1 ? 14 : 12, i === lines.length - 1);
+    ctx.fillText(lines[i][1], 696, 448 + i * 26);
+  }
+
+  if (d > 1.8) {
+    const a = Math.min(1, (d - 1.8) * 2);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(141,255,196,' + a + ')';
+    ctx.font = mf(40, true);
+    ctx.fillText('卡 活 了', 350, 548);
+  }
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(160,220,195,.45)';
+  ctx.font = mf(11);
+  ctx.fillText('结算中…', W - 40, H - 20);
+}
+
+/* ---------------- 场景：主线结局 ---------------- */
+function drawEnding() {
+  G.buttons = [];
+  crtBackdrop();
+  if (!SAVE.ending) { SAVE.ending = true; writeSave(); }
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = mf(52, true);
+  ctx.fillText('启 程', W / 2, 150);
+  ctx.fillStyle = 'rgba(200,235,215,.6)';
+  ctx.font = mf(13);
+  ctx.fillText('// 五张卡都亮了，柜台上的罐头够吃到下一个镇子', W / 2, 182);
+
+  const px = 260, py = 210, pw = 760, ph = 300;
+  crtPanel(px, py, pw, ph, 'LOG  //  最后一段', 'rgba(255,176,0,.5)');
+  const txt = [
+    '老崔把最后一颗全新的 Q3 按在你手心，说这颗不要钱。',
+    '五张卡在架子上同时亮起来的时候，屋里第一次不用点灯。',
+    '你把万用表、热风台和四个软件的授权装进铁盒，',
+    '车票（罐头 ' + TICKET.can + ' / 净水 ' + TICKET.water + ' / 电池 ' + TICKET.cell + '）塞进背包最外层。',
+    '门外的风还是咸的，但你已经不是那个只会焊练习板的人了。'
+  ];
+  ctx.textAlign = 'left';
+  txt.forEach((ln, i) => {
+    ctx.fillStyle = i === txt.length - 1 ? '#8dffc4' : 'rgba(223,248,234,.8)';
+    ctx.font = mf(14);
+    ctx.fillText(ln, px + 46, py + 70 + i * 40);
+  });
+
+  const stats = [
+    ['结单', ordersDone() + ' / ' + ORDERS.length],
+    ['诊断软件', coreBought() + ' / ' + CORE_SOFT.length],
+    ['现金', cashText(cash())],
+    ['焊接星级', totalStars() + ' / ' + (LEVELS.length * 3)]
+  ];
+  const sw = 760 / 4;
+  stats.forEach((st, i) => {
+    const cx = W / 2 - 380 + sw * i + sw / 2;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(150,220,190,.5)';
+    ctx.font = mf(11);
+    ctx.fillText(st[0], cx, 556);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = mf(18, true);
+    ctx.fillText(st[1], cx, 584);
+  });
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(160,220,195,.4)';
+  ctx.font = mf(12);
+  ctx.fillText('主线到此结束 · 焊接关卡与复修单仍然可以继续玩', W / 2, 640);
+
+  crtBtn(W / 2 - 110, 662, 220, 44, '回 主 菜 单', '#8dffc4', () => { G.scene = 'menu'; G.buttons = []; });
+}
+
+/* 简易换行（按像素宽度切中文） */
+function wrapText(text, x, y, maxW, lh) {
+  const chars = String(text).split('');
+  let line = '', yy = y;
+  for (const ch of chars) {
+    if (ctx.measureText(line + ch).width > maxW) { ctx.fillText(line, x, yy); line = ch; yy += lh; }
+    else line += ch;
+  }
+  if (line) ctx.fillText(line, x, yy);
+  return yy;
+}
+
 function render() {
   G.buttons = [];
   ctx.clearRect(0, 0, W, H);
@@ -2697,6 +4884,13 @@ function render() {
     drawResult();
     return;
   }
+  if (G.scene === 'workbench') { drawWorkbench(); return; }
+  if (G.scene === 'shop') { drawShop(); return; }
+  if (G.scene === 'diagnose') { drawDiagnose(); return; }
+  if (G.scene === 'rework') { drawRework(); return; }
+  if (G.scene === 'repairdone') { drawRepairDone(); return; }
+  if (G.scene === 'diagresult') { drawDiagResult(); return; }
+  if (G.scene === 'ending') { drawEnding(); return; }
 
   ctx.save();
 
@@ -2737,6 +4931,7 @@ function loop(now) {
   last = now;
   update(dt);
   render();
+  drawSoftFx();          // 覆盖在所有场景之上
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

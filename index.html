@@ -3,19 +3,27 @@
 <head data-page-node-id="pIY54smvU6UPwYGyYvzMVo">
 <meta data-page-node-id="i52y9qjBQ4fCxL7OgTNN1f" charset="UTF-8">
 <meta data-page-node-id="CcBfT6pRDYAmjFe1EIsmu1" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport">
-<title data-page-node-id="XtiUQUVzKzx2tQ7LKrFGrE" data-pnid-children="UOQKoFKFZ4WSTv5C6EEDuY">焊王争霸 · PCB 焊接模拟</title>
+<meta name="format-detection" content="telephone=no, email=no, address=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title data-page-node-id="XtiUQUVzKzx2tQ7LKrFGrE" data-pnid-children="UOQKoFKFZ4WSTv5C6EEDuY">废土极客：余烬电路</title>
 <style data-page-node-id="PyWiSvU9cuYcsj7p3sy0Th" data-pnid-children="O40GresOxjfxbRSMr0OQE5">
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; height: 100%; background: #060a0e; overflow: hidden;
-    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    /* 全站禁止选中：长按焊接/拖动时不再跳出蓝色文字选区 */
+  /* 全元素（不只是 body）禁止选中 / 长按菜单 / 原生拖拽 / 点击高亮。
+     写成 * 是必须的：user-select 虽然继承，但 -webkit-touch-callout 和
+     -webkit-tap-highlight-color 不继承，只写在 body 上，子元素照样会弹「拷贝 / 查询」菜单。 */
+  * { box-sizing: border-box;
     -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none;
-    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-  canvas, #rotateTip, #rotBack { -webkit-user-select: none; -moz-user-select: none;
-    user-select: none; -webkit-touch-callout: none; }
+    -webkit-touch-callout: none; -webkit-user-drag: none; -khtml-user-drag: none;
+    -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #060a0e;
+    overflow: hidden; position: fixed; inset: 0;
+    /* 关掉下拉刷新 / 橡皮筋回弹 / 双指缩放 */
+    overscroll-behavior: none; overscroll-behavior-y: none; touch-action: none;
+    -webkit-overflow-scrolling: auto;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+  #wrap, canvas, #rotateTip, #rotBack { touch-action: none; }
   #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
-  canvas { display: block; border-radius: 14px; box-shadow: 0 24px 80px rgba(0,0,0,.65); cursor: none;
-    touch-action: none; }
+  canvas { display: block; border-radius: 14px; box-shadow: 0 24px 80px rgba(0,0,0,.65); cursor: none; }
   #rotateTip { position: fixed; inset: 0; z-index: 20; display: none;
     align-items: center; justify-content: center; flex-direction: column;
     background: radial-gradient(120% 80% at 50% 20%, #0c1a22 0%, #04080c 70%);
@@ -41,7 +49,7 @@
     font-size: 11px; font-family: inherit; }
 </style>
 </head>
-<body data-page-node-id="5pu8lOTB3NaBAY70b2giSn">
+<body data-page-node-id="5pu8lOTB3NaBAY70b2giSn" oncontextmenu="return false" onselectstart="return false" ondragstart="return false">
 <div data-page-node-id="DyMoPciPYGJo5uDActs2TY" id="wrap"><canvas data-page-node-id="PwzziKKFDt1q1BQv9whvdr" id="game"></canvas></div>
 <div id="rotateTip">
   <div class="ph"></div>
@@ -58,7 +66,7 @@
 "use strict";
 
 /* ============================================================
-   焊王争霸 · PCB 焊接模拟
+   废土极客：余烬电路
    玩法：按位号在正面放元件 → 背面按电路网络逐个焊引脚 → 绿色区间松手 → 通电展示
    ============================================================ */
 
@@ -207,6 +215,8 @@ function lighten(hex, amt) {
 let AC = null;
 function ac() {
   if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  // iOS 上 AudioContext 常在「挂起」态，第一次手势里补一次 resume，否则全程没声
+  if (AC && AC.state === 'suspended' && AC.resume) { try { AC.resume(); } catch (e) {} }
   return AC;
 }
 function tone(freq, dur, type, vol, slide) {
@@ -543,7 +553,7 @@ const STORY = {
     ['老黄', '年轻人……你焊的板子，比我的团队还稳。你是怎么做到的？'],
     ['你', '我不是要赢过谁。我只是想证明——把一件事做到极致，就是最强的算力。'],
     ['旁白', '从焊台到山巅，你用一把烙铁，焊出了属于自己的时代。'],
-    ['旁白', '重生之从焊 PCB 开始——你，超越了老黄。']
+    ['旁白', '这一世从一块焊坏的练习板开始——你，超越了老黄。']
   ]}
 };
 
@@ -1348,6 +1358,44 @@ canvas.addEventListener('pointerdown', onDown);
 canvas.addEventListener('pointermove', onMove);
 canvas.addEventListener('pointerup', onUp);
 canvas.addEventListener('pointercancel', onUp);
+
+/* ---------------- 移动端触摸加固 ----------------
+   手机上按住画布不动，浏览器会把它当成「长按选中文字」或「长按拖拽元素」，
+   选区蓝条 + 两端手柄会直接盖住焊点，拖都拖不动。CSS 的 user-select 在几个地方不管用：
+     · iOS Safari 的长按拖拽（15+ 起几乎任何元素都能被长按拎起来）
+     · 微信 / QQ 浏览器的 X5 内核对 * 选择器支持不全
+     · iOS 10 之后直接忽略 viewport 里的 user-scalable=no，双指照样缩放
+   所以再在事件链上拦一层。取消 canvas 上单指的 touchstart / touchmove 默认行为，
+   是唯一能同时干掉「长按选区 / 长按菜单 / 长按拖拽 / 长按放大镜」的办法。
+   实测：pointerdown / pointermove / pointerup 照常触发，没有 pointercancel，
+   点击购买、拖动焊接、放元件全部不受影响（preventDefault 只作用于 touch 链路，
+   pointer 事件是独立的一条流）。 */
+(function touchHardening() {
+  const stop = e => { if (e.cancelable) e.preventDefault(); };
+  const opt = { capture: true, passive: false };
+
+  // 兜底一：任何来源的选区 / 原生拖拽 / 长按菜单，一律掐掉
+  document.addEventListener('selectstart', stop, opt);
+  document.addEventListener('dragstart', stop, opt);
+  document.addEventListener('contextmenu', stop, opt);
+
+  // 兜底二：不认 user-select 的内核里，选区一旦出现就立刻折叠掉
+  document.addEventListener('selectionchange', () => {
+    const s = window.getSelection();
+    if (s && !s.isCollapsed) s.removeAllRanges();
+  });
+
+  // 双指缩放：iOS 忽略 user-scalable=no，只能靠取消默认行为 + 手势事件
+  document.addEventListener('touchstart', e => { if (e.touches.length > 1) stop(e); }, { passive: false });
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1) stop(e); }, { passive: false });
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(n =>
+    document.addEventListener(n, stop, { passive: false }));
+
+  // 画布上单指：长按的源头在这里
+  const c = document.getElementById('game');
+  c.addEventListener('touchstart', e => { if (e.touches.length === 1) stop(e); }, { passive: false });
+  c.addEventListener('touchmove', e => { if (e.touches.length === 1) stop(e); }, { passive: false });
+})();
 
 window.addEventListener('keydown', e => {
   if (G.scene === 'story') {
@@ -2368,12 +2416,16 @@ function drawMenu() {
 
   ctx.textAlign = 'center';
 
-  const tg = ctx.createLinearGradient(0, 100, 0, 190);
+  ctx.fillStyle = 'rgba(159,179,200,.6)';
+  ctx.font = '15px ' + FONT;
+  ctx.fillText('废 土 极 客', W / 2, 116);
+
+  const tg = ctx.createLinearGradient(0, 128, 0, 196);
   tg.addColorStop(0, '#7CFFB2');
   tg.addColorStop(1, '#2fd48f');
   ctx.fillStyle = tg;
-  ctx.font = 'bold 72px ' + FONT;
-  ctx.fillText('焊 王 争 霸', W / 2, 172);
+  ctx.font = 'bold 62px ' + FONT;
+  ctx.fillText('余 烬 电 路', W / 2, 180);
 
   ctx.fillStyle = '#9fb3c8';
   ctx.font = '19px ' + FONT;
@@ -2912,7 +2964,7 @@ function drawStory() {
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(159,179,200,.55)';
   ctx.font = '15px ' + FONT;
-  ctx.fillText('重生之从焊 PCB 开始超越老黄', W / 2, 54);
+  ctx.fillText('废土极客：余烬电路', W / 2, 54);
 
   ctx.save();
   ctx.shadowColor = 'rgba(255,209,102,.5)'; ctx.shadowBlur = 24;
@@ -3569,17 +3621,83 @@ function crtBtn(x, y, w, h, label, color, cb, small) {
   ctx.fillText(label, x + w / 2, y + h / 2 + (small ? 5 : 6));
 }
 
-/* 卡按型号变样：只改色调 / 核心丝印 / 显存颗粒数量，测试点坐标一律不动 */
+/* 卡按型号变样：只改色调 / 核心丝印 / 显存颗粒数量 / 供电相数，测试点坐标一律不动 */
 const CARD_SKIN = {
-  'GTX 970 4G':  { core: 'GM204-200', body: '#0a2f22', mem: 4, tape: 'REPAIR' },
-  'RX 580 8G':   { core: 'POLARIS 20', body: '#2b1512', mem: 4, tape: 'REPAIR' },
-  'GTX 1060 6G': { core: 'GP106-400', body: '#0c2a26', mem: 3, tape: 'REPAIR' },
-  'P106-100':    { core: 'GP106 · 矿', body: '#1c2a20', mem: 3, tape: 'MINED' },
-  'RTX 2060 6G': { core: 'TU106-200', body: '#131f2b', mem: 3, tape: 'REPAIR' }
+  'GTX 970 4G':  { core: 'GM204-200', body: '#0a2f22', mem: 4, phase: 4, tape: 'REPAIR' },
+  'RX 580 8G':   { core: 'POLARIS 20', body: '#2b1512', mem: 4, phase: 4, tape: 'REPAIR' },
+  'GTX 1060 6G': { core: 'GP106-400', body: '#0c2a26', mem: 3, phase: 3, tape: 'REPAIR' },
+  'P106-100':    { core: 'GP106 · 矿', body: '#1c2a20', mem: 3, phase: 3, tape: 'MINED' },
+  'RTX 2060 6G': { core: 'TU106-200', body: '#131f2b', mem: 3, phase: 4, tape: 'REPAIR' }
 };
 function skinOf() {
   const c = REP.order && REP.order.card;
-  return CARD_SKIN[c] || { core: 'GP104-200', body: '#0a2f22', mem: 3, tape: 'REPAIR' };
+  return CARD_SKIN[c] || { core: 'GP104-200', body: '#0a2f22', mem: 3, phase: 3, tape: 'REPAIR' };
+}
+
+/* ---------------- 显卡元件画法：全部纯 Canvas，带高光/投影 ---------------- */
+/* 全封闭电感：深色本体 + 铜边 + 底部投影 + 线圈纹 */
+function drawInductor(px, py, pw, ph) {
+  ctx.fillStyle = 'rgba(0,0,0,.42)';
+  roundRect(px + 1, py + ph - 3, pw, 4, 2); ctx.fill();
+  const g = ctx.createLinearGradient(0, py, 0, py + ph);
+  g.addColorStop(0, '#3d3d45'); g.addColorStop(.55, '#26262c'); g.addColorStop(1, '#141418');
+  ctx.fillStyle = g;
+  roundRect(px, py, pw, ph, 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(206,166,92,.45)'; ctx.lineWidth = 1;
+  roundRect(px, py, pw, ph, 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(240,204,124,.32)';
+  ctx.fillRect(px + 2, py + 1.2, pw - 4, 1.6);
+  ctx.strokeStyle = 'rgba(0,0,0,.5)';
+  for (let i = 1; i <= 2; i++) {
+    ctx.beginPath();
+    ctx.moveTo(px + 3, py + ph * i / 3);
+    ctx.lineTo(px + pw - 3, py + ph * i / 3);
+    ctx.stroke();
+  }
+}
+
+/* 固态电容：圆柱体 + 顶部椭圆高光 + 侧面反光条 */
+function drawCap(px, py, pw, ph) {
+  ctx.fillStyle = 'rgba(0,0,0,.42)';
+  roundRect(px + 1, py + ph - 3, pw, 4, 2); ctx.fill();
+  const g = ctx.createLinearGradient(px, 0, px + pw, 0);
+  g.addColorStop(0, '#18222b');
+  g.addColorStop(.32, '#3e5263');
+  g.addColorStop(.62, '#26343f');
+  g.addColorStop(1, '#111920');
+  ctx.fillStyle = g;
+  roundRect(px, py + 2, pw, ph - 2, 2); ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(px + pw / 2, py + 2.6, pw / 2, 2.8, 0, 0, TAU);
+  ctx.fillStyle = 'rgba(196,220,236,.34)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(150,180,200,.32)'; ctx.lineWidth = 1;
+  roundRect(px, py + 2, pw, ph - 2, 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(232,246,255,.18)';
+  ctx.fillRect(px + 2.2, py + 5, 2, ph - 8);
+}
+
+/* DrMOS：小黑块 + 三根引脚 + 1 脚丝印点；hot = 这颗就是坏的 Q3 */
+function drawDrMos(px, py, pw, ph, hot, pulse) {
+  ctx.fillStyle = 'rgba(0,0,0,.45)';
+  roundRect(px + 1, py + ph - 2, pw, 3, 1); ctx.fill();
+  ctx.fillStyle = hot ? '#2b1512' : '#0e1216';
+  roundRect(px, py, pw, ph, 1.5); ctx.fill();
+  ctx.fillStyle = 'rgba(212,218,228,.5)';
+  for (let i = 0; i < 3; i++) ctx.fillRect(px + 3.5 + i * 7, py + ph, 3, 3);
+  ctx.strokeStyle = hot
+    ? 'rgba(255,104,74,' + (0.32 + pulse * 0.42) + ')'
+    : 'rgba(160,190,210,.28)';
+  ctx.lineWidth = 1;
+  roundRect(px, py, pw, ph, 1.5); ctx.stroke();
+  if (hot) {   // 烧糊的一层暖光，呼吸
+    const g = ctx.createRadialGradient(px + pw / 2, py + ph / 2, 1, px + pw / 2, py + ph / 2, 22);
+    g.addColorStop(0, 'rgba(255,120,70,' + (0.10 + pulse * 0.10) + ')');
+    g.addColorStop(1, 'rgba(255,120,70,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(px + pw / 2, py + ph / 2, 22, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = hot ? 'rgba(255,150,120,.85)' : 'rgba(180,200,215,.38)';
+  ctx.beginPath(); ctx.arc(px + 4, py + 3.6, 1.4, 0, TAU); ctx.fill();
 }
 
 /* 显卡 PCB：全部用 Canvas 画，不引外部图片 */
@@ -3610,26 +3728,64 @@ function drawRepairBoard(x, y, w, h, t) {
   ctx.beginPath(); ctx.ellipse(x + 70, y + h - 40, 46, 26, .4, 0, TAU); ctx.fill();
   ctx.beginPath(); ctx.ellipse(x + w - 90, y + 40, 38, 22, -.3, 0, TAU); ctx.fill();
 
-  // GPU 核心
-  ctx.fillStyle = '#1b2a33';
+  // GPU 核心：基板 + 硅片 + 斜向反光 + 四角固定螺丝
+  ctx.fillStyle = 'rgba(0,0,0,.45)';
+  roundRect(x + 202, y + 150, 160, 112, 6); ctx.fill();
+  const gpuG = ctx.createLinearGradient(x + 200, y + 144, x + 360, y + 256);
+  gpuG.addColorStop(0, '#26363f');
+  gpuG.addColorStop(.5, '#18252d');
+  gpuG.addColorStop(1, '#0f1a20');
+  ctx.fillStyle = gpuG;
   roundRect(x + 200, y + 144, 160, 112, 6); ctx.fill();
-  ctx.strokeStyle = 'rgba(180,200,210,.35)'; ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(190,212,224,.42)'; ctx.lineWidth = 1;
   roundRect(x + 200, y + 144, 160, 112, 6); ctx.stroke();
-  ctx.fillStyle = 'rgba(190,210,220,.5)';
+
+  ctx.save();
+  roundRect(x + 212, y + 156, 136, 88, 4); ctx.clip();
+  ctx.fillStyle = 'rgba(120,180,210,.07)';
+  ctx.fillRect(x + 212, y + 156, 136, 88);
+  const sheen = ctx.createLinearGradient(x + 212, y + 244, x + 348, y + 156);
+  sheen.addColorStop(0, 'rgba(180,235,255,0)');
+  sheen.addColorStop(.5, 'rgba(180,235,255,.15)');
+  sheen.addColorStop(1, 'rgba(180,235,255,0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x + 212, y + 156, 136, 88);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(150,190,210,.22)';
+  roundRect(x + 212, y + 156, 136, 88, 4); ctx.stroke();
+
+  [[x + 206, y + 150], [x + 354, y + 150], [x + 206, y + 250], [x + 354, y + 250]].forEach(([sx, sy]) => {
+    ctx.beginPath(); ctx.arc(sx, sy, 3.4, 0, TAU);
+    ctx.fillStyle = 'rgba(200,215,225,.22)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(230,240,250,.35)'; ctx.lineWidth = 1; ctx.stroke();
+  });
+
+  ctx.fillStyle = 'rgba(205,225,235,.58)';
   ctx.font = mf(11, true); ctx.textAlign = 'center';
-  ctx.fillText(skin.core, x + 280, y + 176);
+  ctx.fillText(skin.core, x + 280, y + 172);
 
   // 显存颗粒：4G/8G 卡 4 上 4 下，6G 卡 3 上 3 下
   const memW = skin.mem === 4 ? 36 : 44;
   const memStep = skin.mem === 4 ? 42 : 56;
   for (let i = 0; i < skin.mem; i++) {
     const mx = x + 196 + i * memStep;
-    ctx.fillStyle = '#141d22';
-    roundRect(mx, y + 96, memW, 32, 3); ctx.fill();
-    roundRect(mx, y + 272, memW, 32, 3); ctx.fill();
-    ctx.strokeStyle = 'rgba(160,190,200,.2)';
-    roundRect(mx, y + 96, memW, 32, 3); ctx.stroke();
-    roundRect(mx, y + 272, memW, 32, 3); ctx.stroke();
+    [y + 96, y + 272].forEach(my => {
+      ctx.fillStyle = 'rgba(0,0,0,.45)';
+      roundRect(mx + 1, my + 2, memW, 32, 3); ctx.fill();
+      const mg = ctx.createLinearGradient(0, my, 0, my + 32);
+      mg.addColorStop(0, '#212c34'); mg.addColorStop(.6, '#141d22'); mg.addColorStop(1, '#0b1116');
+      ctx.fillStyle = mg;
+      roundRect(mx, my, memW, 32, 3); ctx.fill();
+      ctx.strokeStyle = 'rgba(160,190,200,.26)'; ctx.lineWidth = 1;
+      roundRect(mx, my, memW, 32, 3); ctx.stroke();
+      ctx.fillStyle = 'rgba(200,230,245,.15)';
+      ctx.fillRect(mx + 3, my + 2, memW - 6, 1.6);
+      ctx.fillStyle = 'rgba(212,218,228,.30)';
+      for (let k = 0; k < 4; k++) {
+        ctx.fillRect(mx + 4 + k * (memW - 10) / 4, my + 32, 4, 2.4);
+        ctx.fillRect(mx + 4 + k * (memW - 10) / 4, my - 2.4, 4, 2.4);
+      }
+    });
     // 显存编号：买了 MATS 才看得见
     if (hasSoft('mats')) {
       ctx.fillStyle = 'rgba(120,255,190,.4)';
@@ -3638,14 +3794,47 @@ function drawRepairBoard(x, y, w, h, t) {
     }
   }
 
-  // 供电电感排
-  for (let i = 0; i < 4; i++) {
-    const lx = x + 400 + i * 42;
-    ctx.fillStyle = '#2a2a2e';
-    roundRect(lx, y + 96, 30, 26, 3); ctx.fill();
-    ctx.strokeStyle = 'rgba(210,170,90,.35)';
-    roundRect(lx, y + 96, 30, 26, 3); ctx.stroke();
+  // 供电相：每相一列，自上而下 = 全封闭电感 → 固态电容 → DrMOS
+  // 第一相正中压在 Q3 测试点 (524,250) 上，往后依次右移
+  const PHASE = skin.phase || 3;
+  for (let i = 0; i < PHASE; i++) {
+    const cx = x + 484 + i * 28;
+    const bad = (i === 0);          // 含 Q3 的那一相
+    const pulse = 0.5 + 0.5 * Math.sin(t * 3.2 + i * 0.7);
+    drawInductor(cx - 11, y + 96, 22, 24);
+    drawCap(cx - 11, y + 124, 22, 18);
+    drawDrMos(cx - 12, y + 150, 24, 16, bad, pulse);
   }
+
+  // 小件：PWM 控制芯片 / BIOS / 几颗贴片阻容
+  ctx.fillStyle = 'rgba(0,0,0,.4)';
+  roundRect(x + 377, y + 90, 46, 30, 2); ctx.fill();
+  ctx.fillStyle = '#101820';
+  roundRect(x + 376, y + 88, 46, 30, 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(150,190,210,.32)'; ctx.lineWidth = 1;
+  roundRect(x + 376, y + 88, 46, 30, 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(200,230,245,.13)';
+  ctx.fillRect(x + 379, y + 90, 40, 1.6);
+  ctx.fillStyle = 'rgba(150,220,190,.5)';
+  ctx.font = mf(8, true); ctx.textAlign = 'center';
+  ctx.fillText('PWM', x + 399, y + 107);
+
+  ctx.fillStyle = '#0e1620';
+  roundRect(x + 376, y + 132, 34, 22, 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(150,190,210,.3)';
+  roundRect(x + 376, y + 132, 34, 22, 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(200,230,245,.14)';
+  ctx.fillRect(x + 378, y + 134, 30, 1.4);
+  ctx.fillStyle = 'rgba(255,209,102,.5)';
+  ctx.font = mf(7.5, true);
+  ctx.fillText('BIOS', x + 393, y + 146);
+
+  [[420, 96], [432, 96], [420, 106], [432, 106],
+   [420, 152], [432, 152], [420, 162], [432, 162],
+   [452, 182], [464, 182], [452, 192]].forEach(([sx, sy], i) => {
+    ctx.fillStyle = i % 2 ? 'rgba(150,122,82,.55)' : 'rgba(92,112,122,.6)';
+    ctx.fillRect(x + sx, y + sy, 7, 4);
+  });
 
   // 8pin 供电口
   ctx.fillStyle = '#0d1418';
@@ -3697,8 +3886,14 @@ function drawRepairBoard(x, y, w, h, t) {
 
     ctx.textAlign = 'center';
     ctx.font = mf(10, true);
+    // 标签底衬：板面上元件变多后，避免标签压在元件上看不清（不移动标记本身）
+    const lbl = k === 'Q3' ? 'Q3' : RAILS[k].name;
+    const ly2 = q.y - (k === 'Q3' ? 34 : 15);
+    const lw = ctx.measureText(lbl).width;
+    ctx.fillStyle = 'rgba(5,18,12,.74)';
+    roundRect(q.x - lw / 2 - 4, ly2 - 9, lw + 8, 12, 3); ctx.fill();
     ctx.fillStyle = on ? '#ffd166' : 'rgba(200,235,215,.62)';
-    ctx.fillText(k === 'Q3' ? 'Q3' : RAILS[k].name, q.x, q.y - (k === 'Q3' ? 34 : 15));
+    ctx.fillText(lbl, q.x, ly2);
   }
 }
 
